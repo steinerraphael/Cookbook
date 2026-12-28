@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://wznrxtvfexkxjsprfquy.supabase.co; base-uri 'none'; form-action 'none'">
+<title>Cookbook · Home Assistant verbinden</title>
+<style>body{background:#f2f5ef;color:#244936;font:16px/1.5 system-ui;margin:0}main{max-width:420px;padding:28px;margin:6vh auto;background:white;border-radius:20px}h1{font-size:25px}input,textarea,button{box-sizing:border-box;width:100%;margin:5px 0 16px;padding:12px;border:1px solid #839c90;border-radius:10px;font:inherit}button{background:#244936;color:white;cursor:pointer}textarea{font:13px monospace}small{color:#57665e}</style></head>
+<body><main><small>COOKBOOK · HOME ASSISTANT</small><h1>Kochbuch verbinden</h1>
+<p id="info">Nur fortfahren, wenn du diese Seite selbst über dein Küchen-Dashboard geöffnet hast. Gib den Verbindungscode ausschließlich dort ein.</p>
+<form hidden id="form"><label>E-Mail<input type="email" required autocomplete="username" id="email"></label>
+<label>Passwort<input type="password" id="pw" autocomplete="current-password" required></label>
+<button>Verbindungscode erstellen</button></form>
+<p id="state" role="status"></p><section hidden id="output"><textarea rows="4" readonly aria-label="Verschlüsselter Verbindungscode" id="code"></textarea><button id="copy">Code kopieren</button></section>
+</main><script>
+const API='https://wznrxtvfexkxjsprfquy.supabase.co', KEY='sb_publishable_3ZqN-rt4Bdbxgn_nvF9vtA_8HMqKy_4';
+const el=id=>document.getElementById(id);
+const encoded=location.hash.slice(1);
+history.replaceState(null,'',location.pathname);
+if(top===self && /^[A-Za-z0-9_-]{392}$/.test(encoded)){
+ el('form').hidden=false;
+}else el('state').textContent='Bitte im Küchen-Dashboard eine neue Verknüpfung starten.';
+el('form').onsubmit=async e=>{
+ e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
+ try{
+  const der=Uint8Array.from(atob(encoded.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+  const key=await crypto.subtle.importKey('spki',der,{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']);
+  const payload=JSON.stringify({email:el('email').value.trim(),password:el('pw').value});
+  el('pw').value='';
+  const r=await fetch(API+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:payload,cache:'no-store',redirect:'error'});
+  if(!r.ok)throw Error();
+  const data=await r.json();if(!data.refresh_token)throw Error();
+  const encrypted=await crypto.subtle.encrypt({name:'RSA-OAEP'},key,new TextEncoder().encode(data.refresh_token));
+  el('code').value=btoa(String.fromCharCode(...new Uint8Array(encrypted)));
+  el('form').hidden=true;el('output').hidden=false;
+  el('state').textContent='Kopiere den Einmalcode und füge ihn im Küchen-Dashboard ein. Die Verknüpfung gilt bis zehn Minuten nach dem Start.';
+ }catch{el('state').textContent='Anmeldung fehlgeschlagen. Prüfe deine Zugangsdaten und versuche es erneut.'}
+ finally{button.disabled=false}
+};
+el('copy').onclick=async()=>{el('code').select();try{await navigator.clipboard.writeText(el('code').value);el('copy').textContent='Kopiert'}catch{el('state').textContent='Bitte den markierten Code manuell kopieren.'}};
+</script></body></html>
