@@ -82,7 +82,7 @@ window.addEventListener('beforeunload',e=>{if(draftPending||draftFailed){e.preve
 async function finishDraft(){await draftQueue;if(draftFailed)return confirm('Deine letzte Änderung ist nicht gespeichert. Trotzdem fortfahren?');return true;}
 
 let trelloCredentials=null,trelloBusy=false,trelloAbort=null;
-function clearTrello(){trelloCredentials=null;if(trelloAbort)trelloAbort.abort();if($('trelloDialog').open)$('trelloDialog').close();$('trelloBody').replaceChildren();}
+function clearTrello(){$('haExport')?.close();trelloCredentials=null;if(trelloAbort)trelloAbort.abort();if($('trelloDialog').open)$('trelloDialog').close();$('trelloBody').replaceChildren();}
 function resetImages(){if(observer)observer.disconnect();observer=null;for(const url of blobUrls)URL.revokeObjectURL(url);blobUrls.clear()}
 function clearState(){clearTrello();resetDraft();epoch++;resetImages();session=null;owner=null;rows=[];ing=[];ingredients=[];images=[];steps=[];favs=[];pantryRows=[];lists=[];members=[];chosen.clear();variantChoice.clear();draftEdits.clear();dueDate='';listTitle='Einkauf';deduct=true;for(const id of ['grid','selection','shopping','pantry','household','detailBody'])$(id).replaceChildren();$('owner').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('logout').hidden=true;if($('detail').open)$('detail').close()}
 async function auth(path,data,token){
@@ -239,9 +239,9 @@ function selection(){
  root.append(put(el('div',null,'panel'),el('h3','Einkaufsliste speichern'),put(el('div',null,'row'),title,due),save))
 }
 async function shopping(){
- const e=epoch,o=owner,root=$('shopping');root.replaceChildren(el('h2','Gemeinsame Einkaufslisten'));if(!lists.length){root.append(el('p','Noch keine Listen.','muted'));return}
+ const e=epoch,o=owner,root=$('shopping');root.replaceChildren(el('h2','Gemeinsame Einkaufslisten'),btn('Home Assistant einrichten',()=>showHA({id:null,title:'Verbindung'},[])));if(!lists.length){root.append(el('p','Noch keine Listen.','muted'));return}
  const items=await all('shopping_list_items',{...scope(),select:'id,list_id,name,quantity,unit,category,checked'},'id').catch(err=>{if(active(e,o))status(err.message,true);return null});if(!items||!active(e,o)||tab!=='shopping')return;
- for(const l of lists){const panel=el('div',null,'panel');panel.append(el('h3',l.title),el('p',l.due_date?'Fällig: '+l.due_date:'Ohne Fälligkeit','muted'));const part=items.filter(i=>i.list_id===l.id).sort((a,b)=>(a.category||'').localeCompare(b.category||'')||a.name.localeCompare(b.name));let group=null;for(const i of part){if(group!==i.category){group=i.category;panel.append(el('h3',group||'Weitere Zutaten'))}const check=el('input');check.type='checkbox';check.checked=i.checked;const text=el('span',(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' · '+i.name,i.checked?'done':'');check.onchange=()=>guard(async()=>{const next=check.checked;check.disabled=true;try{const result=await rest('shopping_list_items',{user_id:'eq.'+o,id:'eq.'+i.id},{method:'PATCH',data:{checked:next},prefer:'return=representation'});if(result?.length!==1)throw Error('Eintrag nicht mehr verfügbar.');i.checked=next;text.className=next?'done':''}catch(e){check.checked=i.checked;throw e}finally{check.disabled=false}});panel.append(put(el('label',null,'line'),text,check))}panel.append(btn('Liste kopieren',async()=>{await navigator.clipboard.writeText(l.title+'\n'+part.filter(i=>!i.checked).map(i=>'- '+(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' '+i.name).join('\n'));status('Offene Positionen kopiert.')}),btn('Nach Trello übertragen',()=>showTrello(l,part),'primary'));root.append(panel)}
+ for(const l of lists){const panel=el('div',null,'panel');panel.append(el('h3',l.title),el('p',l.due_date?'Fällig: '+l.due_date:'Ohne Fälligkeit','muted'));const part=items.filter(i=>i.list_id===l.id).sort((a,b)=>(a.category||'').localeCompare(b.category||'')||a.name.localeCompare(b.name));let group=null;for(const i of part){if(group!==i.category){group=i.category;panel.append(el('h3',group||'Weitere Zutaten'))}const check=el('input');check.type='checkbox';check.checked=i.checked;const text=el('span',(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' · '+i.name,i.checked?'done':'');check.onchange=()=>guard(async()=>{const next=check.checked;check.disabled=true;try{const result=await rest('shopping_list_items',{user_id:'eq.'+o,id:'eq.'+i.id},{method:'PATCH',data:{checked:next},prefer:'return=representation'});if(result?.length!==1)throw Error('Eintrag nicht mehr verfügbar.');i.checked=next;text.className=next?'done':''}catch(e){check.checked=i.checked;throw e}finally{check.disabled=false}});panel.append(put(el('label',null,'line'),text,check))}panel.append(btn('Liste kopieren',async()=>{await navigator.clipboard.writeText(l.title+'\n'+part.filter(i=>!i.checked).map(i=>'- '+(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' '+i.name).join('\n'));status('Offene Positionen kopiert.')}),btn('Nach Trello übertragen',()=>showTrello(l,part),'primary'),btn('An Home Assistant senden',()=>showHA(l,part)));root.append(panel)}
 }
 
 $('trelloClose').onclick=()=>{$('trelloDialog').close()};
@@ -400,6 +400,69 @@ function household(){
  const field=el('input');field.placeholder='Benutzer-ID des Mitglieds';field.setAttribute('aria-label','Benutzer-ID des Mitglieds');
  root.append(put(el('div',null,'panel'),el('h3','Mitglied freigeben'),field,btn('Zugriff erteilen',async()=>{const member=field.value.trim();if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(member)||member===uid())throw Error('Gültige fremde Benutzer-ID erforderlich.');if(!confirm('Dieses Konto erhält Zugriff auf deine Sammlung und gemeinsame Einkaufslisten. Fortfahren?'))return;await rest('household_members',{}, {method:'POST',data:{owner_id:uid(),member_id:member}});await load()},'primary')))
 }
+const HA_TEMPLATE="# Persönliche Konfiguration. Nicht teilen oder in Git einchecken.\n# Bei Bedarf todo.shopping_list durch deine To-do-Entität ersetzen.\nrest_command:\n  cookbook_abrufen:\n    url: 'BASE/rest/v1/rpc/cookbook_ha_poll'\n    method: POST\n    headers:\n      apikey: 'PUBLICKEY'\n      x-cookbook-key: 'PAIRKEY'\n    content_type: application/json\n    payload: '{}'\n  cookbook_bestaetigen:\n    url: 'BASE/rest/v1/rpc/cookbook_ha_poll'\n    method: POST\n    headers:\n      apikey: 'PUBLICKEY'\n      x-cookbook-key: 'PAIRKEY'\n    content_type: application/json\n    payload: '{\"ack\":\"{{ ticket }}\"}'\nautomation:\n  - id: cookbook_einkauf_import_v1\n    alias: Cookbook Einkauf übernehmen\n    mode: single\n    max_exceeded: silent\n    trace:\n      stored_traces: 0\n    triggers:\n      - trigger: time_pattern\n        minutes: \"/1\"\n      - trigger: homeassistant\n        event: start\n    actions:\n      - variables:\n          ziel: todo.shopping_list\n      - condition: template\n        value_template: \"{{ has_value(ziel) }}\"\n      - action: rest_command.cookbook_abrufen\n        response_variable: job\n      - condition: template\n        value_template: \"{{ job.status == 200 and job.content is mapping and job.content.ticket is defined and job.content.lines is sequence and job.content.lines is not string and job.content.lines is not mapping }}\"\n      - action: todo.get_items\n        target:\n          entity_id: \"{{ ziel }}\"\n        data:\n          status: needs_action\n        response_variable: offen\n      - variables:\n          vorhanden: \"{{ offen[ziel]['items'] | map(attribute='summary') | list }}\"\n      - repeat:\n          for_each: \"{{ job.content.lines }}\"\n          sequence:\n            - if: \"{{ repeat.item not in vorhanden }}\"\n              then:\n                - action: todo.add_item\n                  target:\n                    entity_id: \"{{ ziel }}\"\n                  data:\n                    item: \"{{ repeat.item }}\"\n      - action: todo.get_items\n        target:\n          entity_id: \"{{ ziel }}\"\n        data:\n          status: needs_action\n        response_variable: nachher\n      - condition: template\n        value_template: \"{{ job.content.lines | reject('in', nachher[ziel]['items'] | map(attribute='summary') | list) | list | length == 0 }}\"\n      - action: rest_command.cookbook_bestaetigen\n        data:\n          ticket: \"{{ job.content.ticket }}\"\n        response_variable: quittung\n";
+function showHA(list,items){
+ const o=owner,e=epoch,d=el('dialog'),body=el('div'),msg=el('p'),close=btn('Schließen',()=>d.close());
+ const count=items.filter(i=>!i.checked).length;
+ let timer,busy=false,config='';
+ d.id='haExport';
+ const valid=()=>active(e,o)&&d.open&&d.isConnected;
+ d.append(el('h2','Home Assistant'),el('h3',list.title),msg,body,close);
+ document.body.append(d);
+ d.onclose=()=>{clearTimeout(timer);config='';d.remove()};
+ d.showModal();
+ function download(){
+  const url=URL.createObjectURL(new Blob([config],{type:'application/yaml'}));
+  const link=el('a');link.download='cookbook.yaml';link.href=url;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+ }
+ function setup(){
+  const steps=el('ol');
+  for(const s of ['In Home Assistant die Einkaufsliste aktivieren und die Entität todo.shopping_list prüfen. Bei abweichender ID den Wert bei ziel in der Datei anpassen.','cookbook.yaml in /config/packages/ ablegen. Die Datei enthält deinen persönlichen Schlüssel. Bitte vertraulich behandeln.','Falls Packages noch nicht aktiv sind, unter homeassistant: in configuration.yaml die Zeile packages: !include_dir_named packages ergänzen. Vorhandene Konfiguration zusammenführen.','Konfiguration prüfen, Home Assistant neu starten und hier auf die Verbindung warten.'])steps.append(el('li',s));
+  body.append(steps);
+  if(config)body.append(btn('Datei erneut herunterladen',download),btn('YAML kopieren',async()=>{await navigator.clipboard.writeText(config);msg.textContent='Konfiguration kopiert.'}));
+ }
+ async function call(op){
+  if(busy||!valid())return;
+  clearTimeout(timer);busy=true;close.disabled=true;
+  try{
+   const r=await rest('rpc/cookbook_ha_control',{}, {method:'POST',data:{op,lid:list.id,hid:o}});
+   if(!valid())return;
+   if(r.key){
+    config=HA_TEMPLATE.replaceAll('BASE',API).replaceAll('PUBLICKEY',KEY).replaceAll('PAIRKEY',r.key);
+    download();r.paired=true;
+   }
+   if(op==='remove')config='';
+   body.replaceChildren();
+   if(r.empty){msg.textContent='Keine offenen Positionen. Bitte die Liste neu laden.';return}
+   if(!r.paired){
+    msg.textContent='Einmal pro Cookbook-Konto einrichten. Home Assistant ruft freigegebene Listen jede Minute ab. Trello bleibt unabhängig.';
+    body.append(btn('Einrichten & cookbook.yaml laden',()=>call('pair'),'primary'));setup();return
+   }
+   const stamp=t=>new Date(t).toLocaleString('de-DE');
+   if(r.done)msg.textContent='Übernahme bestätigt · '+stamp(r.done);
+   else if(r.queued){
+    msg.textContent=r.count+' Positionen warten auf Bestätigung (bis zu 24 Stunden). '+(r.online?'':'Home Assistant ist offline. ');
+    body.append(btn('Auftrag abbrechen',()=>{if(confirm('Bereits abgerufene Positionen können noch ankommen. Abbrechen?'))return call('cancel')}));
+   }else if(r.online&&!list.id){msg.textContent='Verbunden · Letzter Kontakt '+stamp(r.seen)}else if(r.online){
+    msg.textContent='Verbunden · '+count+' offene Positionen in dieser Ansicht';
+    if(count)body.append(btn('Jetzt übertragen',()=>call('send'),'primary'));
+    body.append(el('p','Übernimmt den aktuellen Stand einmal je Liste. Gleiche offene Einträge werden übersprungen. Spätere Änderungen werden nicht synchronisiert.'));
+   }else{
+    msg.textContent=r.seen?'Letzter Kontakt am '+stamp(r.seen):'Warte auf den ersten Abruf …';
+    setup();
+   }
+   const details=el('details');details.append(el('summary','Verbindung verwalten'),el('p','Gilt für alle deine Sammlungen. Beim Trennen entfallen wartende Aufträge und Exportbestätigungen. Entferne anschließend die YAML-Datei in Home Assistant.'),
+    btn('Schlüssel ersetzen',()=>{if(confirm('Bisherige Datei deaktivieren und neue Konfiguration laden?'))return call('pair')}),
+    btn('Trennen',()=>{if(confirm('Home Assistant für dein Konto trennen?'))return call('remove')}));
+   body.append(details);
+   if(!r.done&&(r.queued||!r.online))timer=setTimeout(()=>{if(!details.open)call('status');else details.ontoggle=()=>{if(!details.open)call('status')}},8000);
+  }catch(err){
+   if(valid()){msg.textContent='Status unklar. Bitte die Verbindung prüfen.';body.replaceChildren(btn('Status prüfen',()=>call('status')));if(config)setup()}
+  }finally{busy=false;close.disabled=false}
+ }
+ msg.textContent='Verbindung prüfen …';call('status');
+}
+
 $('closeDetail').onclick=()=>$('detail').close();
 if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script></body></html>
