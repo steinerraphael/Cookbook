@@ -395,8 +395,8 @@ async function sendWeek(call,boardId,listId,open,setMsg,state){
  let card=pickShoppingCard(cards);
  if(state.target&&state.target!==card?.id)throw Error('Die Einkaufskarte hat gewechselt. Bitte bisherigen Export in Trello prüfen.');
  if(!card){
-  const source=cards.find(c=>c.id===templateId);
-  if(!source||source.closed||source.due||source.name!=='TEMPLATE – Einkauf')throw Error('Einkaufsvorlage fehlt oder wurde verändert.');
+  const source=cards.find(c=>c.id===templateId)||await call('cards/'+templateId,{fields:'id,idList,name,due,closed'});
+  if(!source||source.id!==templateId||(source.idList&&source.idList!==listId)||source.closed||source.due||source.name!=='TEMPLATE – Einkauf')throw Error('Einkaufsvorlage fehlt oder wurde verändert.');
   const template=await call('cards/'+templateId+'/checklists',{checkItems:'all'});
   if(template.length!==1||template[0].name!=='Checkliste'||template[0].checkItems?.length!==0)throw Error('Bitte die leere Vorlage mit genau einer Checkliste prüfen.');
   const when=nextShoppingDate();
