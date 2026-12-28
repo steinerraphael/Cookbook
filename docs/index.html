@@ -12,7 +12,7 @@
 </head>
 <body><header><div><h1>Cookbook</h1><button id="logout" hidden>Abmelden</button></div></header>
 <main><p id="status" role="status" aria-live="polite"></p>
-<section id="login" class="panel login"><h2>Dein privates Kochbuch</h2><p class="muted">Nur mit einem freigegebenen Cookbook-Konto. Keine Rezepte liegen auf GitHub Pages.</p><form id="loginform"><label>E-Mail<input id="email" type="email" autocomplete="username" required></label><label>Passwort<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Anmelden</button></form></section>
+<section id="login" class="panel login"><h2>Dein privates Kochbuch</h2><p class="muted">Nur mit einem freigegebenen Cookbook-Konto. Keine Rezepte liegen auf GitHub Pages.</p><form id="loginform"><label>E-Mail<input id="email" type="email" autocomplete="username" required></label><label>Passwort<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Anmelden</button></form><hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><p class="muted">Noch kein Konto?</p><button id="showRegister" type="button">Konto erstellen</button><form id="registerForm" hidden><h3>Registrieren</h3><label>E-Mail<input id="registerEmail" type="email" autocomplete="username" required></label><label>Passwort (mindestens 8 Zeichen)<input id="registerPassword" type="password" minlength="8" autocomplete="new-password" required></label><label>Passwort wiederholen<input id="registerConfirm" type="password" minlength="8" autocomplete="new-password" required></label><p class="muted">Nach der Registrierung muss der Eigentümer eure gemeinsame Sammlung einmalig freigeben. Deine Anmeldung allein gewährt keinen Zugriff auf fremde Rezepte.</p><button id="registerSubmit" class="primary" type="submit">Registrieren</button> <button id="cancelRegister" type="button">Zur Anmeldung</button></form></section>
 <section id="app" hidden>
 <div class="row spread"><label>Sammlung <select id="owner"></select></label><button id="refresh">Aktualisieren</button></div>
 <nav id="nav" aria-label="Navigation"></nav>
@@ -71,6 +71,30 @@ const uid=()=>session.uid;
 const active=(e,o)=>session&&e===epoch&&o===owner;
 async function guard(fn){try{await fn()}catch(e){status(e.message||'Aktion fehlgeschlagen',true)}}
 $('loginform').addEventListener('submit',async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;const pw=$('password').value;$('password').value='';try{const a=await auth('token?grant_type=password',{email:$('email').value.trim(),password:pw});session={uid:a.user.id,token:a.access_token,refresh:a.refresh_token,expires:Date.now()+a.expires_in*1000};owner=uid();$('email').value='';$('login').hidden=true;$('app').hidden=false;$('logout').hidden=false;tab='gallery';await load()}catch(e){clearState();status(e.message,true)}finally{button.disabled=false}});
+function registrationMode(on){
+ $('loginform').hidden=on;$('showRegister').hidden=on;$('registerForm').hidden=!on;
+ if(!on){$('registerPassword').value='';$('registerConfirm').value='';}
+}
+$('showRegister').onclick=()=>{registrationMode(true);status('')};
+$('cancelRegister').onclick=()=>{registrationMode(false);status('')};
+$('registerForm').addEventListener('submit',async e=>{
+ e.preventDefault();const button=$('registerSubmit'),email=$('registerEmail').value.trim(),password=$('registerPassword').value;
+ if(password.length<8||password!==$('registerConfirm').value){status('Die Passwörter müssen übereinstimmen und mindestens 8 Zeichen haben.',true);return}
+ button.disabled=true;$('registerPassword').value='';$('registerConfirm').value='';
+ try{
+  const redirect='https://steinerraphael.github.io/Cookbook/docs/';
+  const r=await fetch(API+'/auth/v1/signup?redirect_to='+encodeURIComponent(redirect),{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({email,password}),cache:'no-store'});
+  if(!r.ok){const body=await r.json().catch(()=>({}));if(body.code==='signup_disabled')throw Error('Registrierung ist in Supabase deaktiviert. Bitte den Betreiber informieren.');if(r.status===429)throw Error('Zu viele Versuche. Bitte später erneut versuchen.');if(body.code==='email_address_not_authorized'||body.code==='over_email_send_rate_limit')throw Error('Der E-Mail-Versand ist eingeschränkt. Bitte den Betreiber informieren.');throw Error('Registrierung fehlgeschlagen (HTTP '+r.status+'). Bitte E-Mail und Passwort prüfen oder den Betreiber kontaktieren.')}
+  const a=await r.json();registrationMode(false);$('email').value=email;$('registerEmail').value='';
+  status(a.access_token?'Registrierung angenommen. Bitte anmelden und die Haushaltsfreigabe anfordern.':'Falls die Registrierung möglich war, erhältst du eine Bestätigungs-E-Mail. Bestätige deine Adresse und melde dich danach an. Prüfe auch den Spam-Ordner.');
+ }catch(err){status(err.message,true)}finally{button.disabled=false}
+});
+const authReturn=new URLSearchParams(location.hash.slice(1));
+if(authReturn.has('access_token')||authReturn.has('error')||authReturn.has('error_code')){
+ const failed=authReturn.has('error')||authReturn.has('error_code');
+ history.replaceState(null,'',location.pathname+location.search);
+ status(failed?'Bestätigungslink ungültig oder abgelaufen. Bitte erneut registrieren oder den Betreiber kontaktieren.':'Bestätigungslink geöffnet. Bitte mit deiner E-Mail und deinem Passwort anmelden.',failed);
+}
 $('logout').onclick=()=>guard(async()=>{const s=session;clearState();status('Abgemeldet.');if(s)try{await auth('logout',{},s.token)}catch{}});
 async function load(){
  const e=++epoch,o=owner;status('Daten werden geladen …');
@@ -90,7 +114,7 @@ async function load(){
  if(!active(e,o))return;[rows,ing,ingredients,images,steps,favs,pantryRows,lists]=[r,i,it,im,st,f,pa,ls];
  for(const c of chosen.keys())if(!rows.some(x=>x.card_id===c))chosen.delete(c);
  const prev=$('category').value;$('category').replaceChildren(option('','Alle Kategorien'),...[...new Set(rows.flatMap(categories))].sort().map(x=>option(x,x)));$('category').value=prev;
- if($('detail').open)$('detail').close();render();status(rows.length?'':'Noch keine Rezepte in dieser Sammlung. Bitte den privaten Rezeptimport durchführen.');
+ if($('detail').open)$('detail').close();render();status(rows.length?'':(m.some(x=>x.member_id===uid())?'Wähle die geteilte Sammlung oben aus.':'Noch keine Rezepte. Wenn du einer gemeinsamen Sammlung beitreten möchtest, kopiere unter Haushalt deine Benutzer-ID und sende sie dem Eigentümer zur Freigabe.'));
 }
 $('refresh').onclick=()=>guard(load);
 $('owner').onchange=()=>guard(async()=>{owner=$('owner').value;chosen.clear();draftEdits.clear();resetImages();await load()});
