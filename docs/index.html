@@ -276,22 +276,32 @@ function showTrello(list,items){
    setMsg('Trello öffnet sich in einem neuen Tab. Nach der Zustimmung den angezeigten Token hier einfügen.');
   }catch(e){setMsg(e.message,true)}
  });
- const board=el('select'),dest=el('select');board.setAttribute('aria-label','Trello-Board');dest.setAttribute('aria-label','Trello-Liste');
- const send=btn('Einkaufsliste übertragen',async()=>{
+ const destination='HH-Board → Einkaufslisten';
+ async function transfer(){
   if(trelloBusy)return;
   try{
    if(!session||uid()!==user||owner!==o)throw Error('Sammlung gewechselt. Bitte den Export neu öffnen.');
-   const boardId=trelloId(board.value),listId=trelloId(dest.value);
-   if(!confirm(open.length+' offene Positionen aus „'+list.title+'“ an '+board.selectedOptions[0].textContent+' → '+dest.selectedOptions[0].textContent+' übertragen?'))return;
-   trelloBusy=true;send.disabled=true;board.disabled=true;dest.disabled=true;disconnect.disabled=true;$('trelloClose').disabled=true;
+   trelloBusy=true;send.hidden=true;send.disabled=true;disconnect.disabled=true;$('trelloClose').disabled=true;
+   result.replaceChildren();
    trelloAbort=new AbortController();const signal=trelloAbort.signal;
    const call=(p,q,m)=>trelloRequest(p,q,m,signal);
-   // Stable opaque marker; the selected board is checked before any write.
+   setMsg('Festes Trello-Ziel prüfen …');
+   const bs=await call('members/me/boards',{filter:'open',fields:'id,name'});
+   const boards=bs.filter(x=>x.name.trim().toLowerCase()==='hh-board');
+   if(boards.length!==1)throw Error('HH-Board nicht eindeutig verfügbar. Bitte Trello-Zugriff prüfen.');
+   const boardId=trelloId(boards[0].id);
+   const ls=await call('boards/'+boardId+'/lists',{filter:'open',fields:'id,name'});
+   const matches=ls.filter(x=>x.name.trim().toLowerCase()==='einkaufslisten');
+   if(matches.length!==1)throw Error('Einkaufslisten nicht eindeutig verfügbar. Es wird keine andere Liste verwendet.');
+   const listId=trelloId(matches[0].id);
+   if(!session||uid()!==user||owner!==o||signal.aborted||!dialog.open)throw Error('Sammlung oder Sitzung gewechselt.');
+   // Stable opaque marker; the fixed board and list are checked before any write.
    const marker='Cookbook-Export: '+list.id;
    setMsg('Vorhandene Trello-Karte prüfen …');
    const cards=await call('boards/'+boardId+'/cards',{filter:'all',fields:'id,name,desc,idList,url,closed'});
    let card=cards.find(c=>String(c.desc||'').split('\n').includes(marker));
    if(card?.closed)throw Error('Diese Einkaufsliste wurde bereits exportiert und archiviert. Bitte die Karte in Trello öffnen, bevor du den Export fortsetzt.');
+   if(card&&card.idList!==listId)throw Error('Die bereits exportierte Karte liegt in einer anderen Liste. Bitte in Trello nach Einkaufslisten zurückverschieben.');
    if(!card){
     const params={idList:listId,name:list.title,desc:'Aus Cookbook übertragene offene Einkaufspositionen.\n\n'+marker};
     if(list.due_date){const date=new Date(list.due_date+'T23:59:00');if(Number.isFinite(date.getTime()))params.due=date.toISOString()}
@@ -316,41 +326,35 @@ function showTrello(list,items){
    result.replaceChildren(el('strong','Export abgeschlossen: '+open.length+' Positionen ('+added+' neu).'));
    if(typeof card.url==='string'&&/^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:[/?#-]|$)/.test(card.url))result.append(el('br'),trelloLink(card.url,'Trello-Karte öffnen'));
    setMsg('Einkaufsliste übertragen. Bereits vorhandene Checklistenpositionen bleiben erhalten.');
-  }catch(e){setMsg('Export nicht abgeschlossen: '+e.message+' Beim erneuten Export wird die vorhandene Karte gesucht und fortgesetzt.',true)}
-  finally{trelloBusy=false;trelloAbort=null;send.disabled=false;board.disabled=false;dest.disabled=false;disconnect.disabled=false;$('trelloClose').disabled=false}
- },'primary');
- send.disabled=true;
- async function loadLists(){
-  send.disabled=true;dest.replaceChildren();if(!board.value)return;
-  const id=trelloId(board.value),ls=await trelloRequest('boards/'+id+'/lists',{filter:'open',fields:'id,name'});
-  if(board.value!==id||!dialog.open)return;
-  dest.replaceChildren(...ls.map(x=>option(trelloId(x.id),x.name)));
-  const preferred=ls.find(x=>/^(einkaufslisten|einkauf|shopping list)$/i.test(x.name));if(preferred)dest.value=preferred.id;
-  send.disabled=!ls.length;
+  }catch(e){
+   setMsg('Export nicht abgeschlossen: '+e.message+' Beim erneuten Export wird die vorhandene Karte gesucht und fortgesetzt.',true);
+   if(dialog.open){
+    fields.hidden=!!trelloCredentials;target.hidden=!trelloCredentials;
+    send.hidden=!trelloCredentials;
+   }
+  }finally{trelloBusy=false;trelloAbort=null;send.disabled=false;disconnect.disabled=false;$('trelloClose').disabled=false}
  }
- board.onchange=()=>loadLists().catch(e=>setMsg(e.message,true));
+ const send=btn('Export erneut versuchen',transfer,'primary');
+ send.hidden=true;
  async function connect(){
+  if(trelloBusy)return;
   try{
-   connectButton.disabled=true;setMsg('Trello-Verbindung prüfen …');
+   connectButton.disabled=true;
    if(!trelloCredentials){
     const k=validKey(),t=tok.value.trim();
     if(!/^[A-Za-z0-9_-]{16,512}$/.test(t))throw Error('Bitte den persönlichen Trello-Token einfügen.');
     trelloCredentials={key:k,token:t};tok.value='';key.value='';
    }
-   const bs=await trelloRequest('members/me/boards',{filter:'open',fields:'id,name'});
-   if(!dialog.open)return;
-   board.replaceChildren(...bs.map(x=>option(trelloId(x.id),x.name)));
-   const preferred=bs.find(x=>/^HH[- ]Board$/i.test(x.name));if(preferred)board.value=preferred.id;
-   fields.hidden=true;target.hidden=false;await loadLists();
-   setMsg(bs.length?'Trello verbunden. Ziel auswählen.':'Keine zugänglichen Trello-Boards gefunden.');
-  }catch(e){trelloCredentials=null;fields.hidden=false;target.hidden=true;setMsg(e.message,true)}
+   fields.hidden=true;target.hidden=false;
+   await transfer();
+  }catch(e){fields.hidden=false;target.hidden=true;setMsg(e.message,true)}
   finally{connectButton.disabled=false}
  }
- const connectButton=btn('Mit Trello verbinden',connect,'primary');
+ const connectButton=btn('Verbinden und übertragen',connect,'primary');
  const disconnect=btn('Trello trennen',()=>{trelloCredentials=null;fields.hidden=false;target.hidden=true;result.replaceChildren();setMsg('Trello-Zugangsdaten aus dieser App-Sitzung entfernt.')});
  fields.append(el('p','Einmalig einen Trello API-Key erstellen. Der persönliche Token wird ausschließlich im Arbeitsspeicher dieser App-Sitzung gehalten und nicht in Cookbook oder GitHub gespeichert.','muted'),trelloLink('https://trello.com/apps/admin','Trello API-Key verwalten'),label('API-Key',key),authButton,label('Token',tok),connectButton);
- target.append(label('Board',board),label('Liste',dest),put(el('div',null,'row'),send,disconnect));target.hidden=true;
- root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p','Eine Trello-Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
+ target.append(el('p','Ziel: '+destination),put(el('div',null,'row'),send,disconnect));target.hidden=true;
+ root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p','Automatischer Export nach '+destination+'. Eine Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
  dialog.showModal();
  if(trelloCredentials)connect();
 }
