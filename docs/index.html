@@ -23,6 +23,28 @@
 #week button:disabled{opacity:.5}
 #week button{min-height:44px}
 @media(max-width:480px){#week .filters{grid-template-columns:repeat(2,minmax(0,1fr))}#week .meal{gap:9px}#week button{padding:9px}#week .meal .row{gap:5px}#week .meal img{width:60px;height:64px}}
+.kitchen #week{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:clamp(10px,3vw,20px);margin-top:8px;box-shadow:0 3px 12px #2037400d}
+.kitchen main{padding:8px;max-width:740px}
+.kitchen header>div{padding:6px 12px}
+.kitchen header h1{font-size:17px}
+.kitchen #week h2{font-size:clamp(18px,4vw,25px);margin:0 0 16px;border-left:5px solid #129b93;padding-left:10px}
+.kitchen #week h3{margin:18px 0 10px}
+.kitchen #week .primary{background:#087f78;color:white;border:0}
+.kitchenFields,.kitchenActions{display:grid;grid-template-columns:1fr .85fr 1.4fr;gap:7px}
+.kitchenFields label{display:flex;flex-direction:column;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:6px;min-width:0}
+.kitchenFields small{color:var(--muted);font-size:12px;line-height:1.2;overflow-wrap:anywhere}
+.kitchenFields select{width:100%;padding:5px 0;border:0;font-weight:600;min-height:36px}
+.kitchen #week summary,.kitchen summary{cursor:pointer;font-size:14px;color:var(--muted);padding:8px 0}
+.suggestMeals{width:100%;font-weight:600}
+.kitchenMeal{display:grid;grid-template-columns:30px 1fr 44px;align-items:center;padding-left:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}
+.kitchenMeal strong{color:var(--muted);font-size:14px}
+.kitchenMeal button{border:0;background:transparent}
+.kitchenMeal .mealTitle{text-align:left;overflow-wrap:anywhere;font-size:15px}
+.kitchenMeal .rotateMeal{font-size:24px;color:var(--muted);padding:0}
+.kitchenActions{grid-template-columns:1fr 1fr;margin-top:16px}
+.kitchen #week p{font-size:13px;margin:9px 0}
+.kitchen #week p:empty{display:none}
+@media(max-width:390px){.kitchenFields{grid-template-columns:1fr 1fr}.kitchenFields label:last-child{grid-column:span 2;flex-direction:row;align-items:center}.kitchenFields label:last-child select{width:52px}}
 </style>
 </head>
 <body><header><div><h1>Cookbook</h1><button id="logout" hidden>Abmelden</button></div></header>
@@ -208,10 +230,139 @@ function weekState(x={}){
  if(Array.isArray(valid.ids))for(const id of valid.ids.slice(0,14)){
   const r=recipe(id);if(r&&!seen.has(r.recipe_id)){seen.add(r.recipe_id);ids.push(id)}
  }
- return {start,ids,days:Number.isInteger(valid.days)&&valid.days>=1&&valid.days<=14?valid.days:5,n:[2,3,4].includes(valid.n)?valid.n:2,filters:valid.filters&&typeof valid.filters==='object'?valid.filters:{}}
+ const saved=valid.kitchen||{};
+ const kitchen={
+  weeks:[1,2,3].includes(saved.weeks)?saved.weeks:1,
+  meat:Number.isInteger(saved.meat)&&saved.meat>=0&&saved.meat<=7?saved.meat:3,
+  ids:Array.isArray(saved.ids)?saved.ids.slice(0,21):[]
+ };
+ return {start,ids,kitchen,days:Number.isInteger(valid.days)&&valid.days>=1&&valid.days<=14?valid.days:5,n:[2,3,4].includes(valid.n)?valid.n:2,filters:valid.filters&&typeof valid.filters==='object'?valid.filters:{}}
 }
 let week=weekState();
-if(inHA)$('login').querySelector('h2').textContent='Cookbook · 1–2 Wochen planen';
+if(inHA){
+ document.body.classList.add('kitchen');
+ $('login').querySelector('h2').textContent='Cookbook · 1–3 Wochen planen';
+ const menu=put(el('details'),el('summary','Sammlung & Navigation'));
+ const collection=$('owner').closest('div');
+ $('app').prepend(menu);
+ menu.append(collection,$('nav'));
+ $('nav').addEventListener('click',()=>{menu.open=false});
+}
+function kitchenPlanner(root, filters, controls, start, pool) {
+ const settings=week.kitchen;
+ const output=el('div'), notice=el('p','','muted');
+ notice.setAttribute('role','status');
+ const selector=(label,values,current,change)=>{
+  const select=el('select');
+  for(const [value,title] of values)select.append(option(value,title));
+  select.value=current;
+  select.onchange=()=>{change(Number(select.value));invalidate()};
+  return put(el('label'),el('small',label),select);
+ };
+ const fields=put(el('div',null,'kitchenFields'),
+  selector('Zeitraum',[[1,'1 Woche'],[2,'2 Wochen'],[3,'3 Wochen']],settings.weeks,n=>settings.weeks=n),
+  selector('Portionen',[2,3,4].map(n=>[n,n]),week.n,n=>week.n=n),
+  selector('Fleischgerichte pro Woche',Array.from({length:8},(_,n)=>[n,n]),settings.meat,n=>settings.meat=n));
+ function invalidate(){
+  settings.ids=[];
+  notice.textContent='';
+  output.replaceChildren();
+  saveDraft();
+ }
+ filters.children[1].remove();
+ filters.children[1].remove();
+ start.onchange=()=>{week.start=start.value||localDay();start.value=week.start;saveDraft();draw()};
+ for(const [name,input] of Object.entries(controls)){
+  input.onchange=()=>{
+   week.filters[name]=name==='favonly'?input.checked:input.value;
+   invalidate();
+  };
+ }
+ const more=put(el('details'),el('summary','Startdatum & Filter'),filters);
+ const meat=id=>recipe(id)?.diet==='Fleisch';
+ const key=id=>recipe(id)?.recipe_id||id;
+ function shuffled(array){
+  const copy=[...array];
+  for(let i=copy.length-1;i>0;i--){
+   const j=Math.floor(Math.random()*(i+1));
+   [copy[i],copy[j]]=[copy[j],copy[i]];
+  }
+  return copy;
+ }
+ function propose(){
+  const allowed=pool().filter(id=>['Fleisch','Vegetarisch','Vegan','Fisch'].includes(recipe(id).diet));
+  const previous=new Set(settings.ids.map(key));
+  const counts=new Map(), plan=[];
+  for(let w=0;w<settings.weeks;w++){
+   const group=[];
+   for(const isMeat of [true,false]){
+    const required=isMeat?settings.meat:7-settings.meat;
+    const candidates=shuffled(allowed.filter(id=>meat(id)===isMeat));
+    if(candidates.length<required){
+     notice.textContent='Pro Woche fehlen '+(required-candidates.length)+(isMeat?' Fleischgerichte':' Gerichte ohne Fleisch')+'. Bitte Filter oder Anzahl anpassen.';
+     more.open=true;
+     return;
+    }
+    const rank=id=>(counts.get(key(id))||0)*2+Number(previous.has(key(id)));
+    candidates.sort((a,b)=>rank(a)-rank(b));
+    for(const id of candidates.slice(0,required)){
+     group.push(id);
+     counts.set(key(id),(counts.get(key(id))||0)+1);
+    }
+   }
+   const ordered=shuffled(group);
+   if(ordered.every((id,i)=>key(id)===key(settings.ids[w*7+i])))ordered.push(ordered.shift());
+   plan.push(...ordered);
+  }
+  settings.ids=plan;
+  more.open=false;
+  saveDraft();
+  draw();
+  output.scrollIntoView({block:'nearest'});
+ }
+ function swap(i){
+  const first=Math.floor(i/7)*7;
+  const used=new Set(settings.ids.slice(first,first+7).map(key));
+  const others=new Set(settings.ids.map(key));
+  const choices=shuffled(pool().filter(id=>['Fleisch','Vegetarisch','Vegan','Fisch'].includes(recipe(id).diet)&&meat(id)===meat(settings.ids[i])&&!used.has(key(id))));
+  if(!choices.length){notice.textContent='Für diesen Tag gibt es mit diesen Filtern kein weiteres passendes Gericht.';notice.scrollIntoView({block:'nearest'});return}
+  settings.ids[i]=choices.find(id=>!others.has(key(id)))||choices[0];
+  saveDraft();
+  draw();
+ }
+ function approve(){
+  const plan=new Map();
+  for(const id of settings.ids){
+   if(!recipe(id)||!positions(id).length){invalidate();notice.textContent='Sammlung geändert. Bitte neu zusammenstellen.';return}
+   const repeats=(plan.get(id)?.repeats||0)+1;
+   plan.set(id,{portions:week.n,repeats});
+  }
+  const items=aggregate(plan,new Map(),true);
+  if(!items.length){notice.textContent='Nach Vorratsabzug gibt es keine offenen Zutaten.';return}
+  showTrello({title:'Wochenplan ab '+week.start,quick:true},items);
+ }
+ function draw(){
+  output.replaceChildren();
+  notice.textContent='';
+  if(!settings.ids.length)return;
+  if(settings.ids.length!==settings.weeks*7||settings.ids.some(id=>!recipe(id))){invalidate();return}
+  if(new Set(settings.ids.map(key)).size<settings.ids.length)notice.textContent='Einige Gerichte kommen in mehreren Wochen vor.';
+  settings.ids.forEach((id,i)=>{
+   if(i%7===0)output.append(el('h3','Dein Vorschlag · Woche '+(i/7+1)));
+   const day=new Date(week.start+'T12:00:00');
+   day.setDate(day.getDate()+i);
+   const title=recipe(id).title;
+   const refresh=btn('↻',()=>swap(i),'rotateMeal');
+   refresh.setAttribute('aria-label',title+' tauschen');
+   output.append(put(el('div',null,'kitchenMeal'),el('strong',['So','Mo','Di','Mi','Do','Fr','Sa'][day.getDay()]),btn(title,()=>detail(recipe(id)),'mealTitle'),refresh));
+  });
+  output.append(put(el('div',null,'kitchenActions'),btn('Neu zusammenstellen',propose),btn('✓ Rezepte passen',approve,'primary')),
+   el('p','Mit „Rezepte passen“ werden die Zutaten nach Vorratsabzug direkt zur Trello-Einkaufsliste hinzugefügt.','muted'));
+ }
+ root.replaceChildren(el('h2','Wochenplan aus Cookbook'),fields,more,btn('Vorschläge erstellen',propose,'primary suggestMeals'),notice,output);
+ draw();
+}
+
 function planner(){
  resetImages();
  const root=$('week'),options=el(inHA?'details':'div',null,'panel'),filters=el('div',null,'filters'),out=el('div'),info=el('p',null,'muted');
@@ -241,6 +392,7 @@ function planner(){
   }
   return [...groups.values()];
  }
+ if(inHA)return kitchenPlanner(root,filters,controls,start,pool);
  const quick=put(el('div',null,'row quick'),btn('1 Woche · 7 Gerichte',()=>suggest(7),'primary'),btn('2 Wochen · 14 Gerichte',()=>suggest(14),'primary'));
  const generate=btn('Gerichte vorschlagen',()=>suggest(week.days),'primary');
  function suggest(n){
