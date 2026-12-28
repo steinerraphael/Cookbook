@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#244936"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src https://wznrxtvfexkxjsprfquy.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src https://wznrxtvfexkxjsprfquy.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg">
 <title>Cookbook · Privat</title>
 <style>
@@ -28,7 +28,7 @@
 <p id="count" class="muted"></p><div id="grid" class="grid"></div><div class="bottom row spread"><strong id="selectionCount"></strong><button class="primary" id="toSelection">Auswahl & Einkauf</button></div></section>
 <section id="selection" hidden></section><section id="shopping" hidden></section><section id="pantry" hidden></section><section id="household" hidden></section>
 </section>
-</main><dialog id="detail"><div id="detailBody"></div><form method="dialog"><button>Schließen</button></form></dialog>
+</main><dialog id="detail"><div id="detailBody"></div><button id="closeDetail" type="button">Schließen</button></dialog>
 <script>
 'use strict';
 const API='https://wznrxtvfexkxjsprfquy.supabase.co', KEY='sb_publishable_3ZqN-rt4Bdbxgn_nvF9vtA_8HMqKy_4';
@@ -163,4 +163,6 @@ function household(){
  const field=el('input');field.placeholder='Benutzer-ID des Mitglieds';field.setAttribute('aria-label','Benutzer-ID des Mitglieds');
  root.append(put(el('div',null,'panel'),el('h3','Mitglied freigeben'),field,btn('Zugriff erteilen',async()=>{const member=field.value.trim();if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(member)||member===uid())throw Error('Gültige fremde Benutzer-ID erforderlich.');if(!confirm('Dieses Konto erhält Zugriff auf deine Sammlung und gemeinsame Einkaufslisten. Fortfahren?'))return;await rest('household_members',{}, {method:'POST',data:{owner_id:uid(),member_id:member}});await load()},'primary')))
 }
+$('closeDetail').onclick=()=>$('detail').close();
+if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script></body></html>
