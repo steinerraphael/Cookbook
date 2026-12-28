@@ -1,0 +1,84 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://wznrxtvfexkxjsprfquy.supabase.co; base-uri 'none'; form-action 'none'"><title>Cookbook Import</title><style>body{font:16px/1.5 system-ui;background:#f4f4ef;color:#202b23;margin:0}main{max-width:620px;margin:32px auto;padding:24px;background:white;border-radius:16px}label{display:block;margin:12px 0}input,button{box-sizing:border-box;font:inherit;width:100%;padding:12px;border:1px solid #c2cec5;border-radius:8px}button{background:#286344;color:white;cursor:pointer}button:disabled{opacity:.5}progress{width:100%}#status{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#286344}small{color:#536659}</style></head><body><main><a href="./">← Cookbook</a><h1>Privater Rezeptimport</h1><p>Importiert das vollständige Cookbook-V1-Paket direkt in deine eigene Supabase-Sammlung. Keine Daten werden auf GitHub gespeichert.</p><form id="form"><label>E-Mail<input type="email" id="email" autocomplete="username" required></label><label>Passwort<input type="password" id="pw" autocomplete="current-password" required></label><label>Cookbook_V1_PWA.zip<input id="file" type="file" accept=".zip,application/zip" required></label><p><small>Vorhandene Karten mit gleicher ID werden aktualisiert. Andere Karten werden nicht gelöscht. Der Import kann nach einem Abbruch mit derselben Datei wiederholt werden.</small></p><button id="go">Privat importieren</button></form><progress id="progress" value="0" max="1"></progress><p id="status" role="status" aria-live="polite"></p></main><script>
+'use strict';
+const API='https://wznrxtvfexkxjsprfquy.supabase.co', KEY='sb_publishable_3ZqN-rt4Bdbxgn_nvF9vtA_8HMqKy_4';
+const $=id=>document.getElementById(id);
+const status=t=>{$('status').textContent=t};
+let session=null;
+const utf=new TextDecoder('utf-8',{fatal:true});
+const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0);return c>>>0});
+const crc32=b=>{let c=0xffffffff;for(const x of b)c=(c>>>8)^crcTable[(c^x)&255];return (c^0xffffffff)>>>0};
+async function zip(file){
+ if(file.size>100*1024*1024)throw Error('ZIP zu groß (maximal 100 MB).');
+ const b=new Uint8Array(await file.arrayBuffer()),d=new DataView(b.buffer),n=b.length;
+ if(n<22)throw Error('Ungültiges ZIP.');
+ const u16=i=>d.getUint16(i,true),u32=i=>d.getUint32(i,true);
+ let end=-1;for(let i=n-22;i>=Math.max(0,n-65557);i--)if(u32(i)===0x06054b50&&i+22+u16(i+20)===n){end=i;break}
+ if(end<0||u16(end+4)||u16(end+6))throw Error('ZIP-Verzeichnis nicht lesbar.');
+ const count=u16(end+10),size=u32(end+12),start=u32(end+16);if(count>3000||start+size>end)throw Error('ZIP-Verzeichnis ungültig.');
+ const entries=new Map();let at=start,total=0;
+ for(let i=0;i<count;i++){
+  if(at+46>start+size||u32(at)!==0x02014b50)throw Error('ZIP-Eintrag ungültig.');
+  const flags=u16(at+8),method=u16(at+10),crc=u32(at+16),compressed=u32(at+20),plain=u32(at+24),nl=u16(at+28),xl=u16(at+30),cl=u16(at+32),local=u32(at+42);
+  if(at+46+nl+xl+cl>start+size||local+30>start||u32(local)!==0x04034b50)throw Error('ZIP-Eintrag beschädigt.');
+  const name=utf.decode(b.subarray(at+46,at+46+nl));const off=local+30+u16(local+26)+u16(local+28);
+  if((flags&1)||![0,8].includes(method)||off+compressed>start||plain>30*1024*1024||entries.has(name))throw Error('ZIP-Format nicht unterstützt.');
+  total+=plain;if(total>150*1024*1024)throw Error('Entpackte Daten zu groß.');
+  entries.set(name,{off,compressed,plain,method,crc});at+=46+nl+xl+cl;
+ }
+ return {has:name=>entries.has(name),read:async name=>{const x=entries.get(name);if(!x)throw Error('Datei fehlt: '+name);let bytes=b.subarray(x.off,x.off+x.compressed);if(x.method===8){const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const reader=stream.getReader();const parts=[];let total=0;for(;;){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>x.plain){await reader.cancel();throw Error('ZIP-Größe ungültig.')}parts.push(value)}bytes=new Uint8Array(total);let off=0;for(const part of parts){bytes.set(part,off);off+=part.length}}if(bytes.length!==x.plain||crc32(bytes)!==x.crc)throw Error('ZIP-Prüfsumme fehlerhaft: '+name);return bytes}}
+}
+async function auth(path,data){
+ const r=await fetch(API+'/auth/v1/'+path,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});
+ if(!r.ok)throw Error('Anmeldung fehlgeschlagen (HTTP '+r.status+'). Bitte ein bestehendes Cookbook-Konto verwenden.');
+ return r.json();
+}
+async function token(){if(session.expires<Date.now()+60000){const a=await auth('token?grant_type=refresh_token',{refresh_token:session.refresh});if(a.user.id!==session.uid)throw Error('Konto gewechselt.');session={uid:a.user.id,token:a.access_token,refresh:a.refresh_token,expires:Date.now()+a.expires_in*1000}}return session.token}
+async function req(path,{method='GET',data,headers={}}={}){
+ const h={apikey:KEY,Authorization:'Bearer '+await token(),...headers};let body;
+ if(data!==undefined){if(data instanceof Uint8Array)body=data;else{h['Content-Type']='application/json';body=JSON.stringify(data)}}
+ const r=await fetch(API+path,{method,headers:h,body,cache:'no-store'});
+ if(!r.ok)throw Error(method+' '+path.split('?')[0]+' fehlgeschlagen (HTTP '+r.status+').');
+ const txt=await r.text();return txt?JSON.parse(txt):null;
+}
+const rest=(table,query={},opts={})=>req('/rest/v1/'+table+'?'+new URLSearchParams(query),opts);
+async function upsert(table,rows,conflict,ignore=false){for(let i=0;i<rows.length;i+=75)await rest(table,{on_conflict:conflict},{method:'POST',data:rows.slice(i,i+75),headers:{Prefer:'resolution='+(ignore?'ignore-duplicates':'merge-duplicates')+',return=minimal'}})}
+async function all(table,query,order){let rows=[];for(let offset=0;;offset+=500){const part=await rest(table,{...query,order,limit:500,offset});rows.push(...part);if(part.length<500)return rows}}
+function prepare(data,z){
+ if(!Array.isArray(data.rezepte)||data.rezepte.length===0||data.rezepte.length>1000)throw Error('Keine gültige Rezeptdatenbank.');
+ const cards=[],names=new Set(),positions=[],images=[],ids=new Set();
+ for(const r of data.rezepte){
+  const c=r.karten_id;if(!/^[A-Za-z0-9_-]{1,100}$/.test(c)||ids.has(c)||typeof r.titel!=='string'||typeof r.rezept_id!=='string'||!Array.isArray(r.zutaten))throw Error('Ungültige Rezeptkarte.');ids.add(c);
+  const diet=String(r.ernaehrungsform||'');const normalized=({vegan:'Vegan',vegetarisch:'Vegetarisch',fleisch:'Fleisch',fisch:'Fisch'})[diet.toLowerCase()]||diet;
+  cards.push({card_id:c,recipe_id:r.rezept_id,title:r.titel,description:r.beschreibung??null,diet:normalized,duration_min:r.dauer_min??null,duration_max:r.dauer_max??null,kcal_per_portion:r.kcal_pro_portion??null,protein_g_per_portion:r.protein_g_pro_portion??null,tags:r.original_tags||[],source:r.quelle||{},variant_of:r.variante_von??null,base_ingredients:r.basiszutaten_ohne_mengenangabe||[],notes:r.hinweise||[],raw_source:r});
+  for(const [k,i] of r.zutaten.entries()){if(typeof i.zutat!=='string'||!i.zutat||!i.mengen||!['2','3','4'].every(n=>Object.hasOwn(i.mengen,n)))throw Error('Ungültige Mengen in '+c);names.add(i.zutat);positions.push({card_id:c,position:k+1,original_name:i.zutat,quantities:i.mengen})}
+  for(const [kind,suffix] of [['front','0'],['back','1'],['thumbnail','thumb']]){const path='assets/'+c+'-'+suffix+'.jpg';if(!z.has(path))throw Error('Bild fehlt: '+path);images.push({card_id:c,kind,path})}
+ }
+ return {cards,names:[...names].sort(),positions,images};
+}
+$('form').addEventListener('submit',async e=>{
+ e.preventDefault();const button=$('go'),file=$('file').files[0],email=$('email').value.trim(),password=$('pw').value;$('pw').value='';button.disabled=true;$('progress').value=0;
+ try{
+  status('ZIP prüfen …');const z=await zip(file);const data=JSON.parse(utf.decode(await z.read('data.json')));const {cards,names,positions,images}=prepare(data,z);
+  for(const i of images){const b=await z.read(i.path);if(b[0]!==255||b[1]!==216)throw Error('Ungültiges JPEG: '+i.path)}
+  if(!confirm(cards.length+' Rezeptkarten, '+positions.length+' Zutatenpositionen und '+images.length+' Bilder privat in dein Konto importieren?')){status('Abgebrochen.');return}
+  status('Anmelden …');const a=await auth('token?grant_type=password',{email,password});session={uid:a.user.id,token:a.access_token,refresh:a.refresh_token,expires:Date.now()+a.expires_in*1000};const uid=session.uid;
+  const scoped=rows=>rows.map(r=>({...r,user_id:uid}));
+  status('Rezepte und Zutaten übertragen …');await upsert('recipes',scoped(cards),'user_id,card_id');await upsert('ingredients',scoped(names.map(name=>({name}))),'user_id,name',true);
+  const existing=await all('ingredients',{user_id:'eq.'+uid,select:'ingredient_id,name'},'ingredient_id');const map=new Map(existing.map(x=>[x.name,x.ingredient_id]));
+  if(names.some(n=>!map.has(n)))throw Error('Zutatenzuordnung unvollständig.');
+  await upsert('recipe_ingredients',scoped(positions.map(r=>({...r,ingredient_id:map.get(r.original_name)}))),'user_id,card_id,position');
+  $('progress').max=images.length;
+  for(let i=0;i<images.length;i++){
+   const {path,kind,card_id}=images[i],object_path=uid+'/'+path.split('/').pop();
+   await req('/storage/v1/object/recipe-images/'+object_path.split('/').map(encodeURIComponent).join('/'),{method:'POST',data:await z.read(path),headers:{'Content-Type':'image/jpeg','x-upsert':'true'}});
+   await upsert('recipe_images',[{user_id:uid,card_id,kind,object_path}],'user_id,card_id,kind');
+   $('progress').value=i+1;status('Bilder: '+(i+1)+' / '+images.length);
+  }
+  status('Vollständigkeit prüfen …');const expected=new Set(cards.map(r=>r.card_id));
+  for(const [table,n,order] of [['recipes',cards.length,'card_id'],['recipe_ingredients',positions.length,'card_id,position'],['recipe_images',images.length,'card_id,kind']]){
+   const rows=await all(table,{user_id:'eq.'+uid,select:'card_id'},order);if(rows.filter(r=>expected.has(r.card_id)).length!==n)throw Error('Anzahl stimmt nicht: '+table);
+  }
+  status('Import erfolgreich: '+new Set(cards.map(r=>r.recipe_id)).size+' Gerichte, '+cards.length+' Karten, '+positions.length+' Zutatenpositionen, '+images.length+' Bilder. Du kannst jetzt Cookbook öffnen und dich anmelden.');
+ }catch(err){status('Import nicht abgeschlossen: '+err.message+'\nBereits übertragene Daten bleiben privat. Mit derselben ZIP erneut versuchen.')}finally{session=null;button.disabled=false}
+});
+</script></body></html>
