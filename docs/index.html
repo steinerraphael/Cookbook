@@ -43,7 +43,7 @@ const status=(msg,err=false)=>{$('status').textContent=msg;$('status').className
 let session=null, owner=null, epoch=0, rows=[], ing=[], ingredients=[], images=[], steps=[], favs=[], pantryRows=[], lists=[], members=[], chosen=new Map(), tab='gallery', blobUrls=new Set(), observer=null, deduct=true, listTitle='Einkauf', dueDate='', draftEdits=new Map(), saving=false;
 let refreshPromise=null;
 function resetImages(){if(observer)observer.disconnect();observer=null;for(const url of blobUrls)URL.revokeObjectURL(url);blobUrls.clear()}
-function clearState(){epoch++;resetImages();session=null;owner=null;rows=[];ing=[];ingredients=[];images=[];steps=[];favs=[];pantryRows=[];lists=[];members=[];chosen.clear();draftEdits.clear();dueDate='';listTitle='Einkauf';deduct=true;for(const id of ['grid','selection','shopping','pantry','household','detailBody'])$(id).replaceChildren();$('owner').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('logout').hidden=true;if($('detail').open)$('detail').close()}
+function clearState(){epoch++;resetImages();session=null;owner=null;rows=[];ing=[];ingredients=[];images=[];steps=[];favs=[];pantryRows=[];lists=[];members=[];chosen.clear();variantChoice.clear();draftEdits.clear();dueDate='';listTitle='Einkauf';deduct=true;for(const id of ['grid','selection','shopping','pantry','household','detailBody'])$(id).replaceChildren();$('owner').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('logout').hidden=true;if($('detail').open)$('detail').close()}
 async function auth(path,data,token){
  const h={apikey:KEY,'Content-Type':'application/json'};if(token)h.Authorization='Bearer '+token;
  const r=await fetch(API+'/auth/v1/'+path,{method:'POST',headers:h,body:JSON.stringify(data),cache:'no-store'});
@@ -95,6 +95,7 @@ async function load(){
 $('refresh').onclick=()=>guard(load);
 $('owner').onchange=()=>guard(async()=>{owner=$('owner').value;chosen.clear();draftEdits.clear();resetImages();await load()});
 const categories=r=>Array.isArray(r.raw_source?.kategorien)?r.raw_source.kategorien.filter(x=>typeof x==='string'):[];
+const variantChoice=new Map();
 const isFav=id=>favs.some(x=>x.card_id===id);
 const recipe=id=>rows.find(x=>x.card_id===id);
 const positions=id=>ing.filter(x=>x.card_id===id).sort((a,b)=>a.position-b.position);
@@ -106,7 +107,8 @@ function imageNode(id,kind,cls){
  if(cls==='photo'){if(!observer)observer=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);entry.target._load()}});img._load=get;observer.observe(img)}else queueMicrotask(get);
  return img;
 }
-function toggle(id){if(chosen.has(id))chosen.delete(id);else chosen.set(id,{portions:2,repeats:1});draftEdits.clear();render()}
+function chooseVariant(id,portions=2){const r=recipe(id);if(!r)return;for(const old of chosen.keys())if(old!==id&&recipe(old)?.recipe_id===r.recipe_id)chosen.delete(old);chosen.set(id,{portions,repeats:1})}
+function toggle(id){if(chosen.has(id))chosen.delete(id);else chooseVariant(id);draftEdits.clear();render()}
 async function favorite(id){
  if(isFav(id))await rest('household_favorites',{viewer_id:'eq.'+uid(),owner_id:'eq.'+owner,card_id:'eq.'+id},{method:'DELETE'});
  else await rest('household_favorites',{}, {method:'POST',data:{viewer_id:uid(),owner_id:owner,card_id:id}});
@@ -115,8 +117,28 @@ async function favorite(id){
 function gallery(){
  resetImages();const query=$('search').value.toLocaleLowerCase('de');const f=rows.filter(r=>(!query||[r.title,r.description,...positions(r.card_id).map(i=>i.original_name)].join(' ').toLocaleLowerCase('de').includes(query))&&(!$('diet').value||r.diet===$('diet').value)&&(!$('category').value||categories(r).includes($('category').value))&&(!+$('protein').value||r.protein_g_per_portion!=null&&+r.protein_g_per_portion>=+$('protein').value)&&(!+$('calories').value||r.kcal_per_portion!=null&&+r.kcal_per_portion<=+$('calories').value)&&(!+$('duration').value||r.duration_max!=null&&+r.duration_max<=+$('duration').value)&&(!$('favonly').checked||isFav(r.card_id)));
  const val=(v,missing)=>v==null?missing:Number(v);f.sort((a,b)=>({name:()=>a.title.localeCompare(b.title,'de'),protein:()=>val(b.protein_g_per_portion,-1)-val(a.protein_g_per_portion,-1),calories:()=>val(a.kcal_per_portion,Infinity)-val(b.kcal_per_portion,Infinity),time:()=>val(a.duration_max,Infinity)-val(b.duration_max,Infinity)})[$('sort').value]());
- $('count').textContent=f.length+' Rezeptkarten · '+new Set(rows.map(r=>r.recipe_id)).size+' Gerichte in der Sammlung';
- $('grid').replaceChildren(...f.map(r=>{const c=el('article',null,'card'),body=el('div',null,'body');put(body,el('h3',r.title),el('small',[r.diet,num(r.kcal_per_portion)+' kcal',num(r.protein_g_per_portion)+' g Protein'].join(' · ')),el('p',r.duration_max==null?'Dauer nicht erfasst':num(r.duration_min)+'–'+num(r.duration_max)+' min','muted'),put(el('div',null,'row'),btn('Rezept',()=>detail(r)),btn(isFav(r.card_id)?'♥':'♡',()=>favorite(r.card_id)),btn(chosen.has(r.card_id)?'✓ Ausgewählt':'+ Auswahl',()=>toggle(r.card_id),chosen.has(r.card_id)?'active':'')));return put(c,imageNode(r.card_id,'thumbnail','photo'),body)}));
+ const groups=new Map();
+ for(const r of f){const key=r.recipe_id||r.card_id;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
+ $('count').textContent=groups.size+' Gerichte · '+f.length+' passende Rezeptkarten';
+ $('grid').replaceChildren(...Array.from(groups.entries(),([key,variants])=>{
+   const c=el('article',null,'card');
+   const chosenVariant=variants.find(r=>chosen.has(r.card_id));
+   const previous=variants.find(r=>variantChoice.get(owner+'|'+key)===r.card_id);
+   let r=previous||chosenVariant||variants.find(r=>r.card_id===rows.find(x=>x.recipe_id===key)?.card_id)||variants[0];
+   const draw=()=>{
+     const body=el('div',null,'body');
+     put(body,el('h3',r.title),el('small',[r.diet,num(r.kcal_per_portion)+' kcal',num(r.protein_g_per_portion)+' g Protein'].join(' · ')),el('p',r.duration_max==null?'Dauer nicht erfasst':num(r.duration_min)+'–'+num(r.duration_max)+' min','muted'));
+     if(variants.length>1){
+       const s=el('select');s.setAttribute('aria-label','Rezeptvariante');s.style.width='100%';
+       variants.forEach((v,i)=>s.append(option(v.card_id,'Variante '+(i+1)+' · '+num(v.kcal_per_portion)+' kcal')));
+       s.value=r.card_id;s.onchange=()=>{r=variants.find(v=>v.card_id===s.value);variantChoice.set(owner+'|'+key,r.card_id);draw()};
+       body.append(s);
+     }
+     body.append(put(el('div',null,'row'),btn('Rezept',()=>detail(r)),btn(isFav(r.card_id)?'♥':'♡',()=>favorite(r.card_id)),btn(chosen.has(r.card_id)?'✓ Ausgewählt':'+ Auswahl',()=>toggle(r.card_id),chosen.has(r.card_id)?'active':'')));
+     c.replaceChildren(imageNode(r.card_id,'thumbnail','photo'),body);
+   };
+   draw();return c;
+ }));
  $('selectionCount').textContent=chosen.size+' ausgewählt';
 }
 for(const id of ['search','diet','category','protein','calories','duration','sort','favonly'])$(id).addEventListener(id==='search'?'input':'change',gallery);
@@ -124,7 +146,7 @@ $('toSelection').onclick=()=>{tab='selection';render()};
 function portions(id,initial,change){const s=el('select');s.setAttribute('aria-label','Personen');for(const n of [2,3,4])s.append(option(n,n+' Personen'));s.value=initial;s.onchange=()=>change(+s.value);return s}
 function detail(r){
  const body=$('detailBody');let n=chosen.get(r.card_id)?.portions||2;const lines=el('div');const draw=()=>{lines.replaceChildren(...positions(r.card_id).map(i=>{const q=i.quantities?.[n]||{};return put(el('div',null,'line'),el('span',i.original_name),el('strong',q.menge==null?'Menge prüfen':num(q.menge)+' '+(q.einheit||'')))}));for(const b of r.base_ingredients||[])lines.append(el('p','Vorrat prüfen: '+b,'muted'))};
- body.replaceChildren(el('h2',r.title),el('p',r.description),el('p',r.diet+' · '+num(r.kcal_per_portion)+' kcal · '+num(r.protein_g_per_portion)+' g Protein pro Portion'),portions(r.card_id,n,v=>{n=v;draw()}),lines,btn('Mit dieser Portionsgröße auswählen',()=>{chosen.set(r.card_id,{portions:n,repeats:1});draftEdits.clear();$('detail').close();render()},'primary'),el('h3','Zubereitung'));
+ body.replaceChildren(el('h2',r.title),el('p',r.description),el('p',r.diet+' · '+num(r.kcal_per_portion)+' kcal · '+num(r.protein_g_per_portion)+' g Protein pro Portion'),portions(r.card_id,n,v=>{n=v;draw()}),lines,btn('Mit dieser Portionsgröße auswählen',()=>{chooseVariant(r.card_id,n);draftEdits.clear();$('detail').close();render()},'primary'),el('h3','Zubereitung'));
  for(const step of steps.filter(s=>s.card_id===r.card_id))body.append(el('p',step.position+'. '+step.instruction));
  if(!steps.some(s=>s.card_id===r.card_id))body.append(el('p','Kochanleitung auf der Originalkarte.','muted'));
  body.append(imageNode(r.card_id,'back','original'),el('h3','Original – Vorderseite'),imageNode(r.card_id,'front','original'));draw();$('detail').showModal()
