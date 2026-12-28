@@ -277,6 +277,9 @@ function showTrello(list,items){
   }catch(e){setMsg(e.message,true)}
  });
  const destination='HH-Board → Einkaufslisten';
+ let needsSave=false;
+ const stillActive=()=>session&&uid()===user&&owner===o&&dialog.open&&heading.isConnected;
+ const credentialRPC=(action,c)=>req('/rest/v1/rpc/cookbook_trello_credentials',{method:'POST',data:{p_action:action,...(c?{p_key:c.key,p_token:c.token}:{})}});
  async function transfer(){
   if(trelloBusy)return;
   try{
@@ -294,7 +297,14 @@ function showTrello(list,items){
    const matches=ls.filter(x=>x.name.trim().toLowerCase()==='einkaufslisten');
    if(matches.length!==1)throw Error('Einkaufslisten nicht eindeutig verfügbar. Es wird keine andere Liste verwendet.');
    const listId=trelloId(matches[0].id);
-   if(!session||uid()!==user||owner!==o||signal.aborted||!dialog.open)throw Error('Sammlung oder Sitzung gewechselt.');
+   if(!stillActive()||signal.aborted)throw Error('Sammlung oder Sitzung gewechselt.');
+   if(needsSave){
+    setMsg('Trello-Verbindung sicher speichern …');
+    const saved=await credentialRPC('save',trelloCredentials);
+    if(!saved?.saved)throw Error('Trello-Verbindung konnte nicht gespeichert werden.');
+    needsSave=false;
+    if(!stillActive()||signal.aborted)throw Error('Sammlung oder Sitzung gewechselt.');
+   }
    // Stable opaque marker; the fixed board and list are checked before any write.
    const marker='Cookbook-Export: '+list.id;
    setMsg('Vorhandene Trello-Karte prüfen …');
@@ -343,7 +353,7 @@ function showTrello(list,items){
    if(!trelloCredentials){
     const k=validKey(),t=tok.value.trim();
     if(!/^[A-Za-z0-9_-]{16,512}$/.test(t))throw Error('Bitte den persönlichen Trello-Token einfügen.');
-    trelloCredentials={key:k,token:t};tok.value='';key.value='';
+    trelloCredentials={key:k,token:t};needsSave=true;tok.value='';key.value='';
    }
    fields.hidden=true;target.hidden=false;
    await transfer();
@@ -351,12 +361,31 @@ function showTrello(list,items){
   finally{connectButton.disabled=false}
  }
  const connectButton=btn('Verbinden und übertragen',connect,'primary');
- const disconnect=btn('Trello trennen',()=>{trelloCredentials=null;fields.hidden=false;target.hidden=true;result.replaceChildren();setMsg('Trello-Zugangsdaten aus dieser App-Sitzung entfernt.')});
- fields.append(el('p','Einmalig einen Trello API-Key erstellen. Der persönliche Token wird ausschließlich im Arbeitsspeicher dieser App-Sitzung gehalten und nicht in Cookbook oder GitHub gespeichert.','muted'),trelloLink('https://trello.com/apps/admin','Trello API-Key verwalten'),label('API-Key',key),authButton,label('Token',tok),connectButton);
+ const disconnect=btn('Trello trennen',async()=>{
+  if(trelloBusy||!stillActive())return;
+  disconnect.disabled=true;
+  try{
+   await credentialRPC('delete');
+   if(!stillActive())return;
+   trelloCredentials=null;needsSave=false;fields.hidden=false;target.hidden=true;result.replaceChildren();setMsg('Gespeicherte Trello-Verbindung entfernt.');
+  }catch(e){if(stillActive())setMsg('Trennen fehlgeschlagen: '+e.message,true)}
+  finally{disconnect.disabled=false}
+ });
+ fields.append(el('p','API-Key und persönlicher Token werden nach erfolgreicher Zielprüfung verschlüsselt in Supabase gespeichert, ausschließlich für dein Cookbook-Konto. Keine Speicherung in GitHub oder im Browser-Speicher. Trello kann über „Trello trennen“ wieder entfernt werden.','muted'),trelloLink('https://trello.com/apps/admin','Trello API-Key verwalten'),label('API-Key',key),authButton,label('Token',tok),connectButton);
  target.append(el('p','Ziel: '+destination),put(el('div',null,'row'),send,disconnect));target.hidden=true;
  root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p','Automatischer Export nach '+destination+'. Eine Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
  dialog.showModal();
  if(trelloCredentials)connect();
+ else (async()=>{
+  connectButton.disabled=true;authButton.disabled=true;fields.hidden=true;setMsg('Gespeicherte Trello-Verbindung prüfen …');
+  try{
+   const saved=await credentialRPC('read');
+   if(!stillActive())return;
+   if(saved?.key&&saved?.token){trelloCredentials={key:saved.key,token:saved.token};await connect()}
+   else{fields.hidden=false;setMsg('Trello einmalig verbinden.');}
+  }catch(e){if(stillActive()){fields.hidden=false;setMsg('Gespeicherte Verbindung konnte nicht geladen werden: '+e.message,true)}}
+  finally{connectButton.disabled=false;authButton.disabled=false}
+ })();
 }
 
 function pantry(){
