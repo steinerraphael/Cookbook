@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#244936"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src https://wznrxtvfexkxjsprfquy.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; connect-src https://wznrxtvfexkxjsprfquy.supabase.co https://api.trello.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none';">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg">
 <title>Cookbook · Privat</title>
 <style>
@@ -29,6 +29,7 @@
 <section id="selection" hidden></section><section id="shopping" hidden></section><section id="pantry" hidden></section><section id="household" hidden></section>
 </section>
 </main><dialog id="detail"><div id="detailBody"></div><button id="closeDetail" type="button">Schließen</button></dialog>
+<dialog id="trelloDialog"><div id="trelloBody"></div><button id="trelloClose" type="button">Schließen</button></dialog>
 <script>
 'use strict';
 const API='https://wznrxtvfexkxjsprfquy.supabase.co', KEY='sb_publishable_3ZqN-rt4Bdbxgn_nvF9vtA_8HMqKy_4';
@@ -42,8 +43,10 @@ const option=(v,t)=>{const o=el('option',t);o.value=v;return o};
 const status=(msg,err=false)=>{$('status').textContent=msg;$('status').className=err?'error':''};
 let session=null, owner=null, epoch=0, rows=[], ing=[], ingredients=[], images=[], steps=[], favs=[], pantryRows=[], lists=[], members=[], chosen=new Map(), tab='gallery', blobUrls=new Set(), observer=null, deduct=true, listTitle='Einkauf', dueDate='', draftEdits=new Map(), saving=false;
 let refreshPromise=null;
+let trelloCredentials=null,trelloBusy=false,trelloAbort=null;
+function clearTrello(){trelloCredentials=null;if(trelloAbort)trelloAbort.abort();if($('trelloDialog').open)$('trelloDialog').close();$('trelloBody').replaceChildren();}
 function resetImages(){if(observer)observer.disconnect();observer=null;for(const url of blobUrls)URL.revokeObjectURL(url);blobUrls.clear()}
-function clearState(){epoch++;resetImages();session=null;owner=null;rows=[];ing=[];ingredients=[];images=[];steps=[];favs=[];pantryRows=[];lists=[];members=[];chosen.clear();variantChoice.clear();draftEdits.clear();dueDate='';listTitle='Einkauf';deduct=true;for(const id of ['grid','selection','shopping','pantry','household','detailBody'])$(id).replaceChildren();$('owner').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('logout').hidden=true;if($('detail').open)$('detail').close()}
+function clearState(){clearTrello();epoch++;resetImages();session=null;owner=null;rows=[];ing=[];ingredients=[];images=[];steps=[];favs=[];pantryRows=[];lists=[];members=[];chosen.clear();variantChoice.clear();draftEdits.clear();dueDate='';listTitle='Einkauf';deduct=true;for(const id of ['grid','selection','shopping','pantry','household','detailBody'])$(id).replaceChildren();$('owner').replaceChildren();$('app').hidden=true;$('login').hidden=false;$('logout').hidden=true;if($('detail').open)$('detail').close()}
 async function auth(path,data,token){
  const h={apikey:KEY,'Content-Type':'application/json'};if(token)h.Authorization='Bearer '+token;
  const r=await fetch(API+'/auth/v1/'+path,{method:'POST',headers:h,body:JSON.stringify(data),cache:'no-store'});
@@ -117,7 +120,7 @@ async function load(){
  if($('detail').open)$('detail').close();render();status(rows.length?'':(m.some(x=>x.member_id===uid())?'Wähle die geteilte Sammlung oben aus.':'Noch keine Rezepte. Wenn du einer gemeinsamen Sammlung beitreten möchtest, kopiere unter Haushalt deine Benutzer-ID und sende sie dem Eigentümer zur Freigabe.'));
 }
 $('refresh').onclick=()=>guard(load);
-$('owner').onchange=()=>guard(async()=>{owner=$('owner').value;chosen.clear();draftEdits.clear();resetImages();await load()});
+$('owner').onchange=()=>guard(async()=>{clearTrello();owner=$('owner').value;chosen.clear();draftEdits.clear();resetImages();await load()});
 const categories=r=>Array.isArray(r.raw_source?.kategorien)?r.raw_source.kategorien.filter(x=>typeof x==='string'):[];
 const variantChoice=new Map();
 const isFav=id=>favs.some(x=>x.card_id===id);
@@ -195,8 +198,120 @@ function selection(){
 async function shopping(){
  const e=epoch,o=owner,root=$('shopping');root.replaceChildren(el('h2','Gemeinsame Einkaufslisten'));if(!lists.length){root.append(el('p','Noch keine Listen.','muted'));return}
  const items=await all('shopping_list_items',{...scope(),select:'id,list_id,name,quantity,unit,category,checked'},'id').catch(err=>{if(active(e,o))status(err.message,true);return null});if(!items||!active(e,o)||tab!=='shopping')return;
- for(const l of lists){const panel=el('div',null,'panel');panel.append(el('h3',l.title),el('p',l.due_date?'Fällig: '+l.due_date:'Ohne Fälligkeit','muted'));const part=items.filter(i=>i.list_id===l.id).sort((a,b)=>(a.category||'').localeCompare(b.category||'')||a.name.localeCompare(b.name));let group=null;for(const i of part){if(group!==i.category){group=i.category;panel.append(el('h3',group||'Weitere Zutaten'))}const check=el('input');check.type='checkbox';check.checked=i.checked;const text=el('span',(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' · '+i.name,i.checked?'done':'');check.onchange=()=>guard(async()=>{const next=check.checked;check.disabled=true;try{const result=await rest('shopping_list_items',{user_id:'eq.'+o,id:'eq.'+i.id},{method:'PATCH',data:{checked:next},prefer:'return=representation'});if(result?.length!==1)throw Error('Eintrag nicht mehr verfügbar.');i.checked=next;text.className=next?'done':''}catch(e){check.checked=i.checked;throw e}finally{check.disabled=false}});panel.append(put(el('label',null,'line'),text,check))}panel.append(btn('Liste kopieren',async()=>{await navigator.clipboard.writeText(l.title+'\n'+part.filter(i=>!i.checked).map(i=>'- '+(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' '+i.name).join('\n'));status('Offene Positionen kopiert.')}));root.append(panel)}
+ for(const l of lists){const panel=el('div',null,'panel');panel.append(el('h3',l.title),el('p',l.due_date?'Fällig: '+l.due_date:'Ohne Fälligkeit','muted'));const part=items.filter(i=>i.list_id===l.id).sort((a,b)=>(a.category||'').localeCompare(b.category||'')||a.name.localeCompare(b.name));let group=null;for(const i of part){if(group!==i.category){group=i.category;panel.append(el('h3',group||'Weitere Zutaten'))}const check=el('input');check.type='checkbox';check.checked=i.checked;const text=el('span',(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' · '+i.name,i.checked?'done':'');check.onchange=()=>guard(async()=>{const next=check.checked;check.disabled=true;try{const result=await rest('shopping_list_items',{user_id:'eq.'+o,id:'eq.'+i.id},{method:'PATCH',data:{checked:next},prefer:'return=representation'});if(result?.length!==1)throw Error('Eintrag nicht mehr verfügbar.');i.checked=next;text.className=next?'done':''}catch(e){check.checked=i.checked;throw e}finally{check.disabled=false}});panel.append(put(el('label',null,'line'),text,check))}panel.append(btn('Liste kopieren',async()=>{await navigator.clipboard.writeText(l.title+'\n'+part.filter(i=>!i.checked).map(i=>'- '+(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||''))+' '+i.name).join('\n'));status('Offene Positionen kopiert.')}),btn('Nach Trello übertragen',()=>showTrello(l,part),'primary'));root.append(panel)}
 }
+
+$('trelloClose').onclick=()=>{$('trelloDialog').close()};
+$('trelloDialog').addEventListener('cancel',e=>{if(trelloBusy)e.preventDefault()});
+$('trelloDialog').addEventListener('close',()=>{if(trelloAbort)trelloAbort.abort();$('trelloBody').replaceChildren()});
+const trelloId=v=>{if(!/^[a-f0-9]{24}$/i.test(v))throw Error('Ungültige Trello-ID.');return v};
+async function trelloRequest(path,params={},method='GET',signal){
+ const c=trelloCredentials;if(!c)throw Error('Bitte Trello verbinden.');
+ const url=new URL('https://api.trello.com/1/'+path);
+ for(const [k,v] of Object.entries(params))if(v!=null)url.searchParams.set(k,String(v));
+ const r=await fetch(url,{method,signal,headers:{Authorization:'OAuth oauth_consumer_key="'+c.key+'", oauth_token="'+c.token+'"',Accept:'application/json'},cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
+ if(!r.ok){if(r.status===401){trelloCredentials=null;throw Error('Trello-Anmeldung ungültig oder abgelaufen. Bitte erneut verbinden.')}throw Error('Trello: HTTP '+r.status+(r.status===429?' – Rate-Limit, bitte später fortsetzen.': ' – Berechtigung und Verbindung prüfen.'))}
+ return r.json();
+}
+function trelloLink(url,label){const a=el('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
+function showTrello(list,items){
+ const open=items.filter(i=>!i.checked).map(i=>({category:i.category||'Weitere Zutaten',name:(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||'')).trim()+' · '+i.name}));
+ if(!open.length)throw Error('Keine offenen Einkaufspositionen.');
+ if(trelloBusy)throw Error('Ein Trello-Export läuft bereits.');
+ const o=owner, user=uid(), root=$('trelloBody'), dialog=$('trelloDialog');
+ const heading=el('h2','Nach Trello übertragen'),msg=el('p','','muted'),fields=el('div'),target=el('div'),result=el('div');
+ const setMsg=(s,err=false)=>{msg.textContent=s;msg.className=err?'error':'muted'};
+ const label=(title,input)=>put(el('label',null,'row'),el('span',title),input);
+ const key=el('input');key.type='text';key.autocomplete='off';key.spellcheck=false;key.placeholder='Trello API-Key';key.setAttribute('aria-label','Trello API-Key');
+ const tok=el('input');tok.type='password';tok.autocomplete='off';tok.placeholder='Trello-Zugriffstoken';tok.setAttribute('aria-label','Trello-Zugriffstoken');
+ const validKey=()=>{const v=key.value.trim();if(!/^[a-zA-Z0-9_-]{16,128}$/.test(v))throw Error('Bitte einen gültigen Trello API-Key eingeben.');return v};
+ const authButton=btn('Trello-Token erzeugen',()=>{
+  try{
+   const u=new URL('https://trello.com/1/authorize');
+   u.search=new URLSearchParams({expiration:'30days',name:'Cookbook',scope:'read,write',response_type:'token',key:validKey()});
+   window.open(u.href,'_blank','noopener,noreferrer');
+   setMsg('Trello öffnet sich in einem neuen Tab. Nach der Zustimmung den angezeigten Token hier einfügen.');
+  }catch(e){setMsg(e.message,true)}
+ });
+ const board=el('select'),dest=el('select');board.setAttribute('aria-label','Trello-Board');dest.setAttribute('aria-label','Trello-Liste');
+ const send=btn('Einkaufsliste übertragen',async()=>{
+  if(trelloBusy)return;
+  try{
+   if(!session||uid()!==user||owner!==o)throw Error('Sammlung gewechselt. Bitte den Export neu öffnen.');
+   const boardId=trelloId(board.value),listId=trelloId(dest.value);
+   if(!confirm(open.length+' offene Positionen aus „'+list.title+'“ an '+board.selectedOptions[0].textContent+' → '+dest.selectedOptions[0].textContent+' übertragen?'))return;
+   trelloBusy=true;send.disabled=true;board.disabled=true;dest.disabled=true;disconnect.disabled=true;$('trelloClose').disabled=true;
+   trelloAbort=new AbortController();const signal=trelloAbort.signal;
+   const call=(p,q,m)=>trelloRequest(p,q,m,signal);
+   // Stable opaque marker; the selected board is checked before any write.
+   const marker='Cookbook-Export: '+list.id;
+   setMsg('Vorhandene Trello-Karte prüfen …');
+   const cards=await call('boards/'+boardId+'/cards',{filter:'all',fields:'id,name,desc,idList,url,closed'});
+   let card=cards.find(c=>String(c.desc||'').split('\n').includes(marker));
+   if(card?.closed)throw Error('Diese Einkaufsliste wurde bereits exportiert und archiviert. Bitte die Karte in Trello öffnen, bevor du den Export fortsetzt.');
+   if(!card){
+    const params={idList:listId,name:list.title,desc:'Aus Cookbook übertragene offene Einkaufspositionen.\n\n'+marker};
+    if(list.due_date){const date=new Date(list.due_date+'T23:59:00');if(Number.isFinite(date.getTime()))params.due=date.toISOString()}
+    card=await call('cards',params,'POST');
+   }
+   const id=trelloId(card.id);
+   const existing=await call('cards/'+id+'/checklists',{checkItems:'all'});
+   const grouped=new Map();for(const i of open){if(!grouped.has(i.category))grouped.set(i.category,[]);grouped.get(i.category).push(i.name)}
+   let done=0,added=0;
+   for(const [name,names] of grouped){
+    let cl=existing.find(x=>x.name===name);
+    if(!cl)cl=await call('cards/'+id+'/checklists',{name,pos:'bottom'},'POST');
+    const cid=trelloId(cl.id);
+    const old=await call('checklists/'+cid+'/checkItems',{fields:'name,state'});
+    const counts=new Map();for(const x of old)counts.set(x.name,(counts.get(x.name)||0)+1);
+    for(const n of names){
+     if(counts.get(n)>0)counts.set(n,counts.get(n)-1);
+     else{await call('checklists/'+cid+'/checkItems',{name:n,pos:'bottom',checked:false},'POST');added++}
+     done++;setMsg('Positionen: '+done+' / '+open.length);
+    }
+   }
+   result.replaceChildren(el('strong','Export abgeschlossen: '+open.length+' Positionen ('+added+' neu).'));
+   if(typeof card.url==='string'&&/^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:[/?#-]|$)/.test(card.url))result.append(el('br'),trelloLink(card.url,'Trello-Karte öffnen'));
+   setMsg('Einkaufsliste übertragen. Bereits vorhandene Checklistenpositionen bleiben erhalten.');
+  }catch(e){setMsg('Export nicht abgeschlossen: '+e.message+' Beim erneuten Export wird die vorhandene Karte gesucht und fortgesetzt.',true)}
+  finally{trelloBusy=false;trelloAbort=null;send.disabled=false;board.disabled=false;dest.disabled=false;disconnect.disabled=false;$('trelloClose').disabled=false}
+ },'primary');
+ send.disabled=true;
+ async function loadLists(){
+  send.disabled=true;dest.replaceChildren();if(!board.value)return;
+  const id=trelloId(board.value),ls=await trelloRequest('boards/'+id+'/lists',{filter:'open',fields:'id,name'});
+  if(board.value!==id||!dialog.open)return;
+  dest.replaceChildren(...ls.map(x=>option(trelloId(x.id),x.name)));
+  const preferred=ls.find(x=>/^(einkaufslisten|einkauf|shopping list)$/i.test(x.name));if(preferred)dest.value=preferred.id;
+  send.disabled=!ls.length;
+ }
+ board.onchange=()=>loadLists().catch(e=>setMsg(e.message,true));
+ async function connect(){
+  try{
+   connectButton.disabled=true;setMsg('Trello-Verbindung prüfen …');
+   if(!trelloCredentials){
+    const k=validKey(),t=tok.value.trim();
+    if(!/^[A-Za-z0-9_-]{16,512}$/.test(t))throw Error('Bitte den persönlichen Trello-Token einfügen.');
+    trelloCredentials={key:k,token:t};tok.value='';key.value='';
+   }
+   const bs=await trelloRequest('members/me/boards',{filter:'open',fields:'id,name'});
+   if(!dialog.open)return;
+   board.replaceChildren(...bs.map(x=>option(trelloId(x.id),x.name)));
+   const preferred=bs.find(x=>/^HH[- ]Board$/i.test(x.name));if(preferred)board.value=preferred.id;
+   fields.hidden=true;target.hidden=false;await loadLists();
+   setMsg(bs.length?'Trello verbunden. Ziel auswählen.':'Keine zugänglichen Trello-Boards gefunden.');
+  }catch(e){trelloCredentials=null;fields.hidden=false;target.hidden=true;setMsg(e.message,true)}
+  finally{connectButton.disabled=false}
+ }
+ const connectButton=btn('Mit Trello verbinden',connect,'primary');
+ const disconnect=btn('Trello trennen',()=>{trelloCredentials=null;fields.hidden=false;target.hidden=true;result.replaceChildren();setMsg('Trello-Zugangsdaten aus dieser App-Sitzung entfernt.')});
+ fields.append(el('p','Einmalig einen Trello API-Key erstellen. Der persönliche Token wird ausschließlich im Arbeitsspeicher dieser App-Sitzung gehalten und nicht in Cookbook oder GitHub gespeichert.','muted'),trelloLink('https://trello.com/apps/admin','Trello API-Key verwalten'),label('API-Key',key),authButton,label('Token',tok),connectButton);
+ target.append(label('Board',board),label('Liste',dest),put(el('div',null,'row'),send,disconnect));target.hidden=true;
+ root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p','Eine Trello-Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
+ dialog.showModal();
+ if(trelloCredentials)connect();
+}
+
 function pantry(){
  const root=$('pantry');root.replaceChildren(el('h2','Vorräte'));for(const p of pantryRows){root.append(put(el('div',null,'line'),el('span',(ingredient(p.ingredient_id)?.name||'Zutat')+' · '+num(p.quantity)+' '+p.unit+(p.expires_on?' · bis '+p.expires_on:'')),btn('Entfernen',async()=>{await rest('pantry',{...scope(),id:'eq.'+p.id},{method:'DELETE'});await load()})))}
  const s=el('select');s.setAttribute('aria-label','Zutat');s.append(option('','Zutat wählen'),...ingredients.slice().sort((a,b)=>a.name.localeCompare(b.name,'de')).map(i=>option(i.ingredient_id,i.name)));
