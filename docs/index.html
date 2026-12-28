@@ -9,6 +9,9 @@
 <style>
 :root{color-scheme:light dark;--bg:#f4f4ef;--surface:#fff;--fg:#202b23;--muted:#647067;--accent:#286344;--line:#d5ded5} @media(prefers-color-scheme:dark){:root{--bg:#121915;--surface:#202923;--fg:#edf3ee;--muted:#abb9ad;--accent:#9ed4ae;--line:#3a493e}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}main,header>div{max-width:1120px;margin:auto;padding:16px}header{background:#244936;color:#fff}header>div{display:flex;align-items:center;justify-content:space-between;gap:12px}h1,h2,h3,p{margin:0 0 .65em}h1{font-size:1.55rem;margin:0}h2{font-size:1.35rem}h3{font-size:1rem}button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface);max-width:100%}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.primary,button.active{background:#286344;color:white;border-color:#286344}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #65af83;outline-offset:2px}.panel,.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px}.panel{margin:12px 0}.login{max-width:430px;margin:6vh auto}.login label{display:block;margin:10px 0}.login input{width:100%}.muted,small{color:var(--muted)}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.spread{justify-content:space-between}.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.filters input,.filters select{width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin:16px 0}.card{padding:0;overflow:hidden}.body{padding:12px}.photo{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--line)}.original{display:block;width:100%;object-fit:contain;max-height:1000px}.line{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:9px 0}.line input[type=checkbox]{width:20px;height:20px;flex:none}.done{text-decoration:line-through;color:var(--muted)}.bottom{position:sticky;bottom:0;background:var(--surface);border:1px solid var(--line);padding:12px;border-radius:12px;margin:10px 0;z-index:2}nav{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}nav button{flex:1;min-width:100px}#status{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.5em}.error{color:#d15349}dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--fg);max-width:min(760px,95vw);max-height:90vh;width:100%;padding:16px}dialog::backdrop{background:#0008}[hidden]{display:none!important}.uuid{overflow-wrap:anywhere;font-family:monospace;font-size:.85em}a{color:var(--accent)}@media(max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.body{padding:9px}.card h3{font-size:.95rem}.card button{font-size:.88rem;padding:8px}main{padding:10px}}
 
+#week summary{cursor:pointer;padding:8px 0;font-weight:600}
+#week .quick button{flex:1}
+#week .quick{margin-bottom:12px}
 #week .meal{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #week .meal h3{margin:3px 0}
 #week .meal>div:first-of-type{flex:1;min-width:155px}
@@ -202,18 +205,18 @@ function weekState(x={}){
  const valid=x&&typeof x==='object'?x:{};
  const start=/^\d{4}-\d\d-\d\d$/.test(valid.start)&&Number.isFinite(Date.parse(valid.start))?valid.start:localDay();
  const ids=[],seen=new Set();
- if(Array.isArray(valid.ids))for(const id of valid.ids.slice(0,7)){
+ if(Array.isArray(valid.ids))for(const id of valid.ids.slice(0,14)){
   const r=recipe(id);if(r&&!seen.has(r.recipe_id)){seen.add(r.recipe_id);ids.push(id)}
  }
- return {start,ids,days:[1,2,3,4,5,6,7].includes(valid.days)?valid.days:5,n:[2,3,4].includes(valid.n)?valid.n:2,filters:valid.filters&&typeof valid.filters==='object'?valid.filters:{}}
+ return {start,ids,days:Number.isInteger(valid.days)&&valid.days>=1&&valid.days<=14?valid.days:5,n:[2,3,4].includes(valid.n)?valid.n:2,filters:valid.filters&&typeof valid.filters==='object'?valid.filters:{}}
 }
 let week=weekState();
-if(inHA)$('login').querySelector('h2').textContent='Cookbook · Wochenplan & Einkauf';
+if(inHA)$('login').querySelector('h2').textContent='Cookbook · 1–2 Wochen planen';
 function planner(){
  resetImages();
- const root=$('week'),options=el('div',null,'panel'),filters=el('div',null,'filters'),out=el('div'),info=el('p',null,'muted');
+ const root=$('week'),options=el(inHA?'details':'div',null,'panel'),filters=el('div',null,'filters'),out=el('div'),info=el('p',null,'muted');
  const start=el('input');start.type='date';start.value=week.start;
- const days=el('select');for(let n=1;n<=7;n++)days.append(option(n,n===1?'1 Gericht':n+' Gerichte'));days.value=week.days;
+ const days=el('select');for(let n=1;n<=14;n++)days.append(option(n,n===1?'1 Gericht':n+' Gerichte'));days.value=week.days;
  const persons=portions('',week.n,n=>{week.n=n;saveDraft();draw()});
  start.onchange=()=>{if(!start.value){start.value=week.start;return}week.start=start.value;saveDraft();draw()};
  days.onchange=()=>{week.days=+days.value;saveDraft();stats()};
@@ -238,13 +241,17 @@ function planner(){
   }
   return [...groups.values()];
  }
- const generate=btn('Gerichte vorschlagen',()=>{
+ const quick=put(el('div',null,'row quick'),btn('1 Woche · 7 Gerichte',()=>suggest(7),'primary'),btn('2 Wochen · 14 Gerichte',()=>suggest(14),'primary'));
+ const generate=btn('Gerichte vorschlagen',()=>suggest(week.days),'primary');
+ function suggest(n){
   const ids=pool();
+  if(ids.length<n){options.open=true;info.textContent='Nur '+ids.length+' passende Gerichte. Filter lockern oder weniger Gerichte wählen.';info.scrollIntoView({block:'center'});return}
+  week.days=n;days.value=n;
   for(let i=ids.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]]}
-  const fresh=ids.filter(id=>!week.ids.includes(id));
-  week.ids=[...fresh,...ids.filter(id=>week.ids.includes(id))].slice(0,week.days);
-  saveDraft();draw();
- },'primary');
+  const previous=new Set(week.ids.map(id=>recipe(id)?.recipe_id));
+  week.ids=ids.sort((a,b)=>Number(previous.has(recipe(a).recipe_id))-Number(previous.has(recipe(b).recipe_id))).slice(0,n);
+  saveDraft();draw();out.scrollIntoView({block:'start'});
+ }
  function stats(){const count=pool().length;generate.disabled=!count;info.textContent=count+' passende Gerichte'+(count<week.days?' · Für mehr Vorschläge Filter lockern.':'')+' Filter gelten für neue Vorschläge und Tausch.'}
  function date(i){const d=new Date(week.start+'T12:00:00');d.setDate(d.getDate()+i);return d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit'})}
  function draw(){
@@ -252,6 +259,7 @@ function planner(){
   const alternatives=pool(week.ids);
   out.append(el('h3',week.ids.length+' Gerichte für '+week.n+' Personen'));
   week.ids.forEach((id,i)=>{
+   if(week.ids.length>7&&(i===0||i===7))out.append(el('h3',i===0?'Woche 1':'Woche 2'));
    const r=recipe(id);if(!r)return;
    const swap=btn('Tauschen',()=>{week.ids[i]=alternatives[Math.floor(Math.random()*alternatives.length)];saveDraft();draw()});swap.disabled=!alternatives.length;
    const actions=put(el('div',null,'row'),btn('Rezept',()=>detail(r)),swap);
@@ -261,6 +269,18 @@ function planner(){
    if(images.some(x=>x.card_id===id&&x.kind==="thumbnail"))line.prepend(imageNode(id,"thumbnail","photo"));out.append(line);
   });
   if(!alternatives.length)out.append(el('p','Keine weiteren Treffer zum Tauschen. Filter erweitern.','muted'));
+  const planned=new Map(week.ids.map(id=>[id,{portions:week.n,repeats:1}]));
+  const items=aggregate(planned,new Map(),true);
+  const review=el('details');
+  review.append(el('summary',items.length+' Einkaufspositionen nach Vorratsabzug anzeigen'));
+  for(const x of items)review.append(put(el('div',null,'line'),el('span',x.name),el('strong',x.quantity==null?'Menge prüfen':num(x.quantity)+' '+(x.unit||''))));
+  const approve=btn('Ja, Zutaten in Trello hinzufügen',()=>{
+   const fresh=aggregate(planned,new Map(),true);
+   if(JSON.stringify(fresh)!==JSON.stringify(items)){draw();status('Mengen haben sich verändert. Bitte erneut prüfen.');return}
+   showTrello({title:'Wochenplan ab '+date(0),quick:true},items);
+  },'primary');
+  approve.disabled=!items.length;
+  out.append(review,el('h3','Passen die Rezepte?'),el('p','Alle Zutaten kommen zusammen auf die nächste offene Einkaufskarte. Ohne passende Karte wird die Vorlage für Samstag kopiert.','muted'),put(el('div',null,'row'),btn('Nein, neu zusammenstellen',()=>suggest(week.ids.length)),approve));
   out.append(btn('Zutaten & Vorräte prüfen',()=>{
    const same=chosen.size===week.ids.length&&week.ids.every(id=>chosen.get(id)?.portions===week.n&&chosen.get(id)?.repeats===1);
    if(!same){
@@ -275,8 +295,9 @@ function planner(){
    function go(){tab='selection';render();window.scrollTo(0,0)}
   },'primary'));
  }
+ if(inHA)options.append(el('summary','Startdatum, Personen & Filter'));
  options.append(filters,info,generate);
- root.replaceChildren(el('h2','Wochenplan'),options,out);
+ root.replaceChildren(el('h2','Wochenplan'),quick,options,out);
  draw();
 }
 
@@ -318,11 +339,11 @@ function detail(r){
  body.append(imageNode(r.card_id,'back','original'),el('h3','Original – Vorderseite'),imageNode(r.card_id,'front','original'));draw();$('detail').showModal()
 }
 function groupFor(i,name){const t=(i?.storage_class||'').toLowerCase();if(/fresh|frisch|kühl|perish/.test(t))return 'Frisch';if(/haltbar|pantry|vorrat|dry|frozen|tk/.test(t))return 'Vorrat / TK';return 'Haltbarkeit prüfen'}
-function aggregate(){
+function aggregate(plan=chosen,edits=draftEdits,useStock=deduct){
  const out=new Map();const add=(id,name,qty,unit,category)=>{const known=typeof qty==='number'&&Number.isFinite(qty)&&qty>=0;const k=(id||'base:'+name.toLowerCase())+'|'+(unit||'')+'|'+(known?'known':'unknown');if(!out.has(k))out.set(k,{key:k,ingredient_id:id,name,quantity:known?0:null,unit:unit||null,category});if(known)out.get(k).quantity+=qty;};
- for(const [id,s] of chosen){const r=recipe(id);if(!r)continue;for(const i of positions(id)){const q=i.quantities?.[s.portions]||{},meta=ingredient(i.ingredient_id);add(i.ingredient_id,meta?.name||i.original_name,q.menge==null?null:Number(q.menge)*s.repeats,q.einheit,groupFor(meta,i.original_name))}for(const b of r.base_ingredients||[])add(null,String(b),null,null,'Vorrat prüfen')}
+ for(const [id,s] of plan){const r=recipe(id);if(!r)continue;for(const i of positions(id)){const q=i.quantities?.[s.portions]||{},meta=ingredient(i.ingredient_id);add(i.ingredient_id,meta?.name||i.original_name,q.menge==null?null:Number(q.menge)*s.repeats,q.einheit,groupFor(meta,i.original_name))}for(const b of r.base_ingredients||[])add(null,String(b),null,null,'Vorrat prüfen')}
  const today=new Date();const day=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
- return [...out.values()].map(x=>{let amount=x.quantity;if(deduct&&amount!=null)amount=Math.max(0,amount-pantryRows.filter(p=>p.ingredient_id===x.ingredient_id&&p.unit===x.unit&&(!p.expires_on||p.expires_on>=day)).reduce((a,p)=>a+Number(p.quantity),0));return {...x,quantity:draftEdits.has(x.key)?draftEdits.get(x.key):amount}}).filter(x=>x.quantity==null||x.quantity>0).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name,'de'))
+ return [...out.values()].map(x=>{let amount=x.quantity;if(useStock&&amount!=null)amount=Math.max(0,amount-pantryRows.filter(p=>p.ingredient_id===x.ingredient_id&&p.unit===x.unit&&(!p.expires_on||p.expires_on>=day)).reduce((a,p)=>a+Number(p.quantity),0));return {...x,quantity:edits.has(x.key)?edits.get(x.key):amount}}).filter(x=>x.quantity==null||x.quantity>0).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name,'de'))
 }
 function selection(){
  const root=$('selection');root.replaceChildren(el('h2','Deine Auswahl'));if(chosen.size)root.append(btn('Auswahl leeren',()=>{if(confirm('Gesamte aktuelle Auswahl leeren?')){chosen.clear();draftEdits.clear();saveDraft();render()}}));if(!chosen.size){root.append(el('p','Wähle zuerst Gerichte aus der Rezeptgalerie.','muted'));return}
@@ -353,6 +374,57 @@ async function trelloRequest(path,params={},method='GET',signal){
  return r.json();
 }
 function trelloLink(url,label){const a=el('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
+function nextShoppingDate(now=new Date()){
+ const parts=d=>Object.fromEntries(new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(d).map(p=>[p.type,+p.value]));
+ const p=parts(now),day=new Date(Date.UTC(p.year,p.month-1,p.day,20));
+ const offset=(6-day.getUTCDay()+7)%7;
+ day.setUTCDate(day.getUTCDate()+(offset===0&&p.hour>=20?7:offset));
+ const local=parts(day);
+ return {due:new Date(day.getTime()-(local.hour-20)*3600000).toISOString(),name:'Einkaufen-'+day.toISOString().slice(0,10).split('-').reverse().join('.')};
+}
+const templateId='6b3231896b3ad7d649a792bd';
+function pickShoppingCard(cards,now=Date.now()){
+ const candidates=cards.filter(c=>c.id!==templateId&&!c.closed&&!c.dueComplete&&/^Einkaufen-\d{2}\.\d{2}\.\d{4}$/.test(c.name)&&Date.parse(c.due)>now).sort((a,b)=>Date.parse(a.due)-Date.parse(b.due));
+ if(candidates.length>1&&Date.parse(candidates[0].due)===Date.parse(candidates[1].due))throw Error('Zwei Karten sind gleichzeitig fällig. Bitte in Trello klären.');
+ return candidates[0];
+}
+async function sendWeek(call,boardId,listId,open,setMsg,state){
+ if(boardId!=='5e6e31456a69a727ad8b210c'||listId!=='5e78ec1cd031ba34a6912203')throw Error('Das Ziel stimmt nicht mit der Einkaufsvorlage überein.');
+ setMsg('Nächste offene Einkaufskarte prüfen …');
+ const cards=await call('lists/'+listId+'/cards',{filter:'open',fields:'id,name,due,dueComplete,closed,url'});
+ let card=pickShoppingCard(cards);
+ if(state.target&&state.target!==card?.id)throw Error('Die Einkaufskarte hat gewechselt. Bitte bisherigen Export in Trello prüfen.');
+ if(!card){
+  const source=cards.find(c=>c.id===templateId);
+  if(!source||source.closed||source.due||source.name!=='TEMPLATE – Einkauf')throw Error('Einkaufsvorlage fehlt oder wurde verändert.');
+  const template=await call('cards/'+templateId+'/checklists',{checkItems:'all'});
+  if(template.length!==1||template[0].name!=='Checkliste'||template[0].checkItems?.length!==0)throw Error('Bitte die leere Vorlage mit genau einer Checkliste prüfen.');
+  const when=nextShoppingDate();
+  setMsg(when.name+' aus Vorlage erstellen …');
+  card=await call('cards',{idList:listId,idCardSource:templateId,keepFromSource:'all',name:when.name,due:when.due,dueComplete:false,dueReminder:120,pos:'top',idLabels:'657aaa867105883dee73483e',idMembers:'5ca30d74ed08c05710b0ed7e,5e4d3b988dd3f0778a43f963',desc:'Gemeinsame Einkaufsliste'},'POST');
+  if(!card?.id||card.id===templateId||card.idList!==listId||card.name!==when.name||Date.parse(card.due)!==Date.parse(when.due))throw Error('Neue Karte in Trello prüfen. Termin oder Ziel nicht bestätigt.');
+ }
+ const id=trelloId(card.id);state.target=id;
+ const lists=await call('cards/'+id+'/checklists',{checkItems:'all',checkItem_fields:'name,state'});
+ const matches=lists.filter(x=>x.name==='Checkliste');
+ if(matches.length>1)throw Error('Mehrere Checklisten mit gleichem Namen. Bitte in Trello prüfen.');
+ const cl=matches[0]||await call('cards/'+id+'/checklists',{name:'Checkliste',pos:'bottom'},'POST');
+ const cid=trelloId(cl.id);
+ const key=s=>s.trim().replace(/\s+/g,' ').toLocaleLowerCase('de');
+ const existing=new Set(lists.flatMap(c=>c.checkItems||[]).filter(i=>i.state==='incomplete').map(i=>key(i.name)));
+ let added=0,done=0;
+ for(const {name} of open){
+  if(!existing.has(key(name))){
+   const item=await call('checklists/'+cid+'/checkItems',{name,pos:'bottom',checked:false},'POST');
+   if(!item?.id)throw Error('Eintrag nicht bestätigt. Bitte Karte prüfen.');
+   existing.add(key(name));added++;
+   if(added%8===0)await new Promise(resolve=>setTimeout(resolve,950));
+  }
+  setMsg(card.name+' · '+(++done)+' / '+open.length);
+ }
+ return {card,added};
+}
+
 function showTrello(list,items){
  const open=items.filter(i=>!i.checked).map(i=>({category:i.category||'Weitere Zutaten',name:(i.quantity==null?'Menge prüfen':num(i.quantity)+' '+(i.unit||'')).trim()+' · '+i.name}));
  if(!open.length)throw Error('Keine offenen Einkaufspositionen.');
@@ -401,6 +473,13 @@ function showTrello(list,items){
     needsSave=false;
     if(!stillActive()||signal.aborted)throw Error('Sammlung oder Sitzung gewechselt.');
    }
+   if(list.quick){
+    const {card,added}=await sendWeek(call,boardId,listId,open,setMsg,list);
+    result.replaceChildren(el('strong',card.name+' · '+added+' neu, '+(open.length-added)+' bereits vorhanden.'));
+    if(typeof card.url==='string'&&/^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:[/?#-]|$)/.test(card.url))result.append(el('br'),trelloLink(card.url,'Einkaufskarte öffnen'));
+    setMsg('Übertragung abgeschlossen.');
+    return;
+   }
    // Stable opaque marker; the fixed board and list are checked before any write.
    const marker='Cookbook-Export: '+list.id;
    setMsg('Vorhandene Trello-Karte prüfen …');
@@ -433,7 +512,7 @@ function showTrello(list,items){
    if(typeof card.url==='string'&&/^https:\/\/trello\.com\/c\/[A-Za-z0-9]+(?:[/?#-]|$)/.test(card.url))result.append(el('br'),trelloLink(card.url,'Trello-Karte öffnen'));
    setMsg('Einkaufsliste übertragen. Bereits vorhandene Checklistenpositionen bleiben erhalten.');
   }catch(e){
-   setMsg('Export nicht abgeschlossen: '+e.message+' Beim erneuten Export wird die vorhandene Karte gesucht und fortgesetzt.',true);
+   setMsg('Export nicht abgeschlossen: '+e.message+(list.quick?' Bitte bei unklarer Rückmeldung zuerst Trello prüfen.':' Beim erneuten Export wird die vorhandene Karte gesucht und fortgesetzt.'),true);
    if(dialog.open){
     fields.hidden=!!trelloCredentials;target.hidden=!trelloCredentials;
     send.hidden=!trelloCredentials;
@@ -469,7 +548,7 @@ function showTrello(list,items){
  });
  fields.append(el('p','API-Key und persönlicher Token werden nach erfolgreicher Zielprüfung verschlüsselt in Supabase gespeichert, ausschließlich für dein Cookbook-Konto. Keine Speicherung in GitHub oder im Browser-Speicher. Trello kann über „Trello trennen“ wieder entfernt werden.','muted'),trelloLink('https://trello.com/apps/admin','Trello API-Key verwalten'),label('API-Key',key),authButton,label('Token',tok),connectButton);
  target.append(el('p','Ziel: '+destination),put(el('div',null,'row'),send,disconnect));target.hidden=true;
- root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p','Automatischer Export nach '+destination+'. Eine Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
+ root.replaceChildren(heading,el('p',list.title+' · '+open.length+' offene Positionen'),el('p',list.quick?'Ziel: '+destination+' · Checkliste der nächsten offenen Karte oder Kopie der Einkaufsvorlage.':'Automatischer Export nach '+destination+'. Eine Karte mit Checklisten nach Warengruppen. Fälligkeit wird beim Erstellen übernommen. Kein automatischer Rückabgleich.','muted'),fields,target,msg,result);
  dialog.showModal();
  if(trelloCredentials)connect();
  else (async()=>{
